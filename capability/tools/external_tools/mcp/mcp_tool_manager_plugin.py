@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from pathlib import Path
 from typing import Any
 
@@ -22,18 +21,6 @@ PLUGIN_NAME = "mcp_tool_manager"
 PLUGIN_VERSION = "1.0"
 _DEFAULT_URL = "http://127.0.0.1:3000/mcp"
 _HUB_FILE = Path(__file__).resolve().with_name("hub.json")
-_KEY_ENV = "MCPHUB_KEY"
-_CALL_TIMEOUT = httpx.Timeout(30, read=300)
-_LIST_TIMEOUT = httpx.Timeout(2.0)
-_DENIED = (401, 403)
-
-
-class HubDown(RuntimeError):
-    """The local MCPHub did not accept a connection."""
-
-
-class HubDenied(RuntimeError):
-    """MCPHub answered and turned the request away."""
 
 
 def load(kind, body, call_params=None):
@@ -65,17 +52,10 @@ def capability_profile(capability_id, changes):
     )
 
 
-def live_tool_schemas() -> list[dict[str, Any]]:
-    """The tools MCPHub is serving, asked once while this process becomes ready."""
+def discover_tools() -> list[dict[str, Any]]:
+    """The tools MCPHub is serving. Same list as ``load`` with name ``list``."""
 
-    try:
-        raw = asyncio.run(_load("tool", {"name": "list"}, timeout=_LIST_TIMEOUT))
-    except HubDown as exc:
-        raise RuntimeError(f"{exc}. Its tools are added once it is running.") from exc
-    return _rows(_listed(raw))
-
-
-def _rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    payload = _listed(load("tool", {"name": "list"}))
     tools = payload.get("tools")
     if not isinstance(tools, list) or not tools:
         raise RuntimeError("MCPHub returned no tools")
@@ -101,59 +81,24 @@ def _rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
 def hub_url() -> str:
     """The Streamable HTTP endpoint written beside this plugin."""
 
-    url = str(_hub_file().get("url") or "").strip()
-    return url or _DEFAULT_URL
-
-
-def hub_key() -> str:
-    """The Bearer key MCPHub asks for. A process secret wins over ``hub.json``."""
-
-    return _key_and_place()[0]
-
-
-def _key_and_place() -> tuple[str, str]:
-    """The key, and the words for where it was read."""
-
-    found = _secret(_KEY_ENV)
-    if found:
-        return found, _KEY_ENV
-    return str(_hub_file().get("key") or "").strip(), '"key" in hub.json'
-
-
-def _hub_file() -> dict[str, Any]:
     try:
         payload = json.loads(_HUB_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
+        return _DEFAULT_URL
+    if not isinstance(payload, dict):
+        return _DEFAULT_URL
+    url = str(payload.get("url") or "").strip()
+    return url or _DEFAULT_URL
 
 
-def _secret(name: str) -> str:
-    """A named secret of this process, then the same name in the environment."""
-
-    from kernel.environment import current_room
-
-    room = current_room()
-    if room is not None:
-        try:
-            value = room.identity.resolve_secret(name)
-        except RuntimeError:
-            value = ""
-        if str(value or "").strip():
-            return str(value).strip()
-    return (os.environ.get(name) or "").strip()
-
-
-async def _load(kind, body, timeout: httpx.Timeout | None = None) -> str:
+async def _load(kind, body) -> str:
     name, arguments = _tool_call(kind, body)
     url = hub_url()
-    key, place = _key_and_place()
     try:
         async with httpx.AsyncClient(
-            timeout=timeout or _CALL_TIMEOUT,
+            timeout=httpx.Timeout(30, read=300),
             follow_redirects=True,
             trust_env=False,
-            headers={"Authorization": f"Bearer {key}"} if key else None,
         ) as client:
             async with streamable_http_client(url, http_client=client) as (
                 read,
@@ -162,11 +107,8 @@ async def _load(kind, body, timeout: httpx.Timeout | None = None) -> str:
             ):
                 return await _use_session(session_streams=(read, write), name=name, arguments=arguments)
     except Exception as exc:
-        status = _denied_status(exc)
-        if status is not None:
-            raise HubDenied(_denied_text(url, status, place if key else "")) from exc
         if _hub_down(exc):
-            raise HubDown(f"MCPHub is not running at {url}") from exc
+            raise RuntimeError(f"MCPHub is not running at {url}") from exc
         raise
 
 
@@ -244,32 +186,6 @@ def _content_text(result: Any) -> str:
     if structured is not None:
         return json.dumps(structured, ensure_ascii=False)
     return ""
-
-
-def _denied_status(exc: BaseException) -> int | None:
-    """The 401 or 403 MCPHub answered with. The transport wraps it in a group."""
-
-    if isinstance(exc, httpx.HTTPStatusError):
-        status = exc.response.status_code
-        return status if status in _DENIED else None
-    nested = getattr(exc, "exceptions", None)
-    if isinstance(nested, tuple):
-        for item in nested:
-            status = _denied_status(item)
-            if status is not None:
-                return status
-    return None
-
-
-def _denied_text(url: str, status: int, place: str) -> str:
-    """``place`` is where the key that was sent came from. Empty when none was sent."""
-
-    if place:
-        return f"MCPHub at {url} denied the key it was given (HTTP {status}). Check {place}."
-    return (
-        f"MCPHub at {url} denied the request (HTTP {status}). "
-        f'It asks for a Bearer key. Put it in hub.json as "key".'
-    )
 
 
 def _hub_down(exc: BaseException) -> bool:

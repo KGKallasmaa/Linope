@@ -13,18 +13,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from capability.agent_loop.linope import memory
-from capability.agent_loop.linope.reply import (
+from capability.model.model_runtime.blocks import (
+    ModelTurn,
+    ReasoningBlock,
+    TextBlock,
     ToolCallBlock,
-    arguments,
-    as_text,
-    json_object,
-    parse_page,
-    parse_turn,
-    queued_signals,
-    reported_row,
-    rows_of,
-    signal_rows,
+    turn_from_payload,
 )
 from capability.prompt.prompt_load.prompt_load import system_prompt
 from kernel.communication.page import CommandOffer
@@ -63,10 +57,6 @@ class _Shared:
     pids: dict[str, int] = field(default_factory=dict)
     model_ready: bool = False
     tools: tuple[ToolSpec, ...] = ()
-    reported: tuple[str, ...] = ()
-    installed: set[str] = field(default_factory=set)
-    announced: set[str] = field(default_factory=set)
-    empty_pids: dict[str, int] = field(default_factory=dict)
     model: str = ""
     pid: int = 0
     prompt: str = ""
@@ -141,11 +131,9 @@ class Loop:
             raise ValueError("agent loop tools must be a list")
         chosen = [str(name) for name in names]
         table = load_catalog() if catalog is None else catalog
-        ready, later = _split_names(chosen, table)
         shared = _Shared()
         shared.model = model
-        shared.tools = declared_tools(ready, table)
-        shared.reported = tuple(later)
+        shared.tools = declared_tools(chosen, table)
         shared.prompt = system_prompt() if identity is None else identity.strip()
         self._shared = shared
         self._submit_fn = submit
@@ -218,24 +206,6 @@ class Loop:
         self.pid = int(pid)
         self.thread_id = thread_id or str(self.pid)
 
-    def collect_reported_tools(self) -> str:
-        """Start tools whose schemas arrive with the process.
-
-        A sentence is returned once for each capability that offered none.
-        The next call tries that capability again.
-        """
-
-        notes: list[str] = []
-        with self._shared.lock:
-            for capability in self._shared.reported:
-                if capability in self._shared.installed:
-                    continue
-                note = self._read_reported(capability)
-                if note and capability not in self._shared.announced:
-                    self._shared.announced.add(capability)
-                    notes.append(note)
-        return "\n".join(notes)
-
     def prepare(self, question: str) -> None:
         """Read the finished memory, then remember this sentence."""
 
@@ -298,22 +268,22 @@ class Loop:
             return None
         if reply.error:
             raise RuntimeError(reply.error)
-        queued = queued_signals(reply.result)
+        queued = _queued_signals(reply.result)
         if queued is not None:
             for item in queued:
                 self.land_signal([item])
             return None
-        turn = parse_turn(reply.result)
-        calls = memory.named_calls(turn)
+        turn = _parse_turn(reply.result)
+        calls = _named_calls(turn)
         if not calls:
             text = turn.text()
-            self.messages.append(memory.assistant_message(text, turn))
+            self.messages.append(_assistant_message(text, turn))
             if self._unanswered():
                 self._phase = "wait_signal"
                 return None
             self._phase = "done"
             return text
-        self.messages.append(memory.assistant_message(memory.assistant_blocks(turn, calls), turn))
+        self.messages.append(_assistant_message(_assistant_blocks(turn, calls), turn))
         if len(calls) == 1:
             self._pending_call = calls[0]
             self._phase = "run_tool"
@@ -325,7 +295,7 @@ class Loop:
     def land_signal(self, raw: Any) -> None:
         """One completion signal. The next step asks the model with this result."""
 
-        rows = signal_rows(raw)
+        rows = _signal_rows(raw)
         if not rows:
             if self._unanswered():
                 raise RuntimeError("The kernel returned a broken command result")
@@ -340,7 +310,7 @@ class Loop:
         name = self._call_name(call_id)
         if not name:
             raise RuntimeError("The kernel returned a broken command result")
-        content = str(item.get("error") or "") or as_text(item.get("result"))
+        content = str(item.get("error") or "") or _text(item.get("result"))
         if self._pair_as_tool(call_id):
             self.messages.append({
                 "role": "tool",
@@ -400,7 +370,19 @@ class Loop:
     def _pair_as_tool(self, call_id: str) -> bool:
         """A tool result can follow the assistant message that still holds this call."""
 
-        return memory.holds_call(self.messages, call_id)
+        for message in reversed(self.messages):
+            if message.get("role") != "assistant":
+                continue
+            content = message.get("content")
+            if not isinstance(content, list):
+                return False
+            return any(
+                isinstance(block, dict)
+                and block.get("type") == "tool-call"
+                and str(block.get("id") or "") == call_id
+                for block in content
+            )
+        return False
 
     def _history(self) -> list[dict[str, Any]]:
         """Finished memory rows. Trailing user lines are turns that have not ended."""
@@ -429,14 +411,14 @@ class Loop:
             str(row.get("kind") or "") == "system" and str(row.get("state") or "") == "!"
             for row in kept
         )
-        return memory.messages_from_rows(kept)
+        return _messages_from_memory(kept)
 
     def memory_rows(self) -> list[dict[str, str]]:
         """Lines this turn produced, apart from the question and the final answer."""
 
         found: list[dict[str, str]] = []
         for message in self.messages[self._origin + 1 : -1]:
-            row = memory.row_from_message(message)
+            row = _memory_row(message)
             if row is not None:
                 found.append(row)
         return found
@@ -456,41 +438,6 @@ class Loop:
             item["registers"]["result"] = self._miss.result
             item["registers"]["error"] = self._miss.error
         return item
-
-    def _read_reported(self, capability: str) -> str:
-        """One start. Tools from the reply stay. An empty reply is tried again later."""
-
-        previous = self._shared.empty_pids.pop(capability, 0)
-        if previous:
-            stopped = self.submit(f"process stop {previous}")
-            if stopped.error:
-                self._shared.empty_pids[capability] = previous
-                raise RuntimeError(stopped.error)
-            self._pids.pop(capability, None)
-        started = self.submit(CommandOffer("start", capability).pointer)
-        if started.error:
-            raise RuntimeError(started.error)
-        row = reported_row(started.result, capability)
-        if row is None:
-            raise RuntimeError(as_text(started.result) or f"Could not start {capability}")
-        self._remember(started.result)
-        pid = row.get("pid")
-        schemas = row.get("schemas")
-        if isinstance(schemas, list) and schemas:
-            try:
-                self.tools = install_reported_tools(self.tools, capability, schemas)
-            except ValueError:
-                self._keep_empty(capability, pid)
-                raise
-            self._shared.installed.add(capability)
-            return ""
-        self._keep_empty(capability, pid)
-        note = str(row.get("note") or "").strip()
-        return note or f"{capability} offered no tools"
-
-    def _keep_empty(self, capability: str, pid: Any) -> None:
-        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-            self._shared.empty_pids[capability] = pid
 
     def _model_line(self) -> str:
         with self._shared.lock:
@@ -523,12 +470,9 @@ class Loop:
                 if pid is None:
                     self._miss = CommandResult(result=reply.result or f"Could not start {spec.capability}")
                     return ""
-        body: Any = (
-            {"name": spec.remote_name, "arguments": arguments(call.arguments)}
-            if spec.remote_name
-            else arguments(call.arguments)
-        )
-        return CommandOffer("tool", spec.capability, pid=pid).pointer + json_object(body)
+        arguments = _arguments(call.arguments)
+        body: Any = {"name": spec.remote_name, "arguments": arguments} if spec.remote_name else arguments
+        return CommandOffer("tool", spec.capability, pid=pid).pointer + _json_object(body)
 
     def _messages_for_model(self) -> list[dict[str, Any]]:
         """Drop tool calls that do not yet have a tool result."""
@@ -588,27 +532,35 @@ def _step_fork(fork: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _split_names(names: list[str], catalog: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Names with a stored schema, then names whose schema arrives at start."""
+def _signal_rows(raw: Any) -> list[dict[str, Any]]:
+    if isinstance(raw, str):
+        if not raw.strip():
+            return []
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("The kernel returned a broken command result") from exc
+    if isinstance(raw, dict):
+        raw = [raw]
+    if not isinstance(raw, list):
+        raise RuntimeError("The kernel returned a broken command result")
+    return [item for item in raw if isinstance(item, dict)]
 
-    ready: list[str] = []
-    later: list[str] = []
-    for capability in names:
-        row = catalog.get(capability)
-        schemas = row.get("schemas") if isinstance(row, dict) else None
-        if isinstance(schemas, list) and schemas:
-            ready.append(capability)
-            continue
-        later.append(capability)
-    return ready, later
+
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
 
 
-def install_reported_tools(
+def adopt_remote_tools(
     existing: tuple[ToolSpec, ...],
     capability: str,
     rows: list[Any],
 ) -> tuple[ToolSpec, ...]:
-    """Tools one capability reported when it started. A shared call name fails."""
+    """Tools one capability is already serving. A shared call name fails."""
 
     specs: list[ToolSpec] = []
     seen: dict[str, str] = {}
@@ -667,3 +619,261 @@ def _find(tools: tuple[ToolSpec, ...], name: str) -> ToolSpec | None:
         if name == tool.name or name == tool.capability or name in tool.aliases:
             return tool
     return None
+
+
+def _named_calls(turn: ModelTurn) -> tuple[ToolCallBlock, ...]:
+    named = [block for block in turn.tool_calls() if block.name]
+    calls: list[ToolCallBlock] = []
+    for index, block in enumerate(named, start=1):
+        if block.id:
+            calls.append(block)
+            continue
+        calls.append(ToolCallBlock(
+            name=block.name,
+            arguments=block.arguments,
+            id=f"call-{index}",
+            index=block.index,
+        ))
+    return tuple(calls)
+
+
+def _assistant_message(content: Any, turn: ModelTurn) -> dict[str, Any]:
+    """One assistant row. Thinking stays beside the words the model already said."""
+
+    message: dict[str, Any] = {"role": "assistant", "content": content}
+    reasoning = "".join(
+        block.text for block in turn.blocks if isinstance(block, ReasoningBlock) and block.text
+    )
+    if reasoning:
+        message["reasoning_content"] = reasoning
+    return message
+
+
+def _assistant_blocks(turn: ModelTurn, calls: tuple[ToolCallBlock, ...]) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = [
+        {"type": "text", "text": block.text}
+        for block in turn.blocks
+        if isinstance(block, TextBlock) and block.text
+    ]
+    for call in calls:
+        blocks.append({
+            "type": "tool-call",
+            "id": call.id,
+            "name": call.name,
+            "arguments": call.arguments,
+        })
+    return blocks
+
+
+def _parse_turn(raw: Any) -> ModelTurn:
+    if isinstance(raw, dict):
+        turn = turn_from_payload(raw)
+        if turn is not None:
+            return turn
+    text = raw.strip() if isinstance(raw, str) else str(raw or "")
+    if text.startswith("{"):
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict):
+            turn = turn_from_payload(payload)
+            if turn is not None:
+                return turn
+    return ModelTurn(blocks=(TextBlock(text=raw),))
+
+
+def parse_page(value: Any) -> dict[str, Any] | None:
+    """Validate a structured process page returned by the kernel."""
+
+    if isinstance(value, dict):
+        payload = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    else:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return payload
+
+
+def rows_of(page: dict[str, Any]) -> list[dict[str, Any]]:
+    """Memory rows on this page. A page with no memory has none."""
+
+    memory = page.get("memory")
+    if not isinstance(memory, dict):
+        return []
+    items = memory.get("items")
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _memory_row(message: dict[str, Any]) -> dict[str, str] | None:
+    """One memory line for a message this turn produced."""
+
+    role = str(message.get("role") or "")
+    if role == "tool" or (role == "user" and message.get("tool_call_id")):
+        payload = {
+            "type": "tool-result",
+            "request_id": str(message.get("tool_call_id") or ""),
+            "name": str(message.get("name") or ""),
+            "output": message.get("output", message.get("content")),
+        }
+        return {"kind": "tool", "content": json.dumps(payload, ensure_ascii=False)}
+    if role != "assistant":
+        return None
+    content = message.get("content")
+    reasoning = str(message.get("reasoning_content") or "")
+    if isinstance(content, list) or reasoning:
+        blocks: list[dict[str, Any]] = []
+        if reasoning:
+            blocks.append({"type": "reasoning", "text": reasoning})
+        if isinstance(content, list):
+            blocks.extend(block for block in content if isinstance(block, dict))
+        elif content:
+            blocks.append({"type": "text", "text": str(content)})
+        payload = {"type": "model_turn", "blocks": blocks, "finish_reason": "stop"}
+        return {"kind": "model", "content": json.dumps(payload, ensure_ascii=False)}
+    return {"kind": "model", "content": str(content or "")}
+
+
+def _messages_from_memory(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rebuild model messages from memory rows."""
+
+    messages: list[dict[str, Any]] = []
+    for row in rows:
+        kind = str(row.get("kind") or "")
+        content = str(row.get("content") or "")
+        if kind == "system":
+            messages.append({"role": "system", "content": content})
+            continue
+        if kind == "user":
+            messages.append({"role": "user", "content": content})
+            continue
+        if kind == "model":
+            messages.append(_model_from_memory(content))
+            continue
+        if kind != "tool":
+            continue
+        restored = _tool_from_memory(content)
+        if restored is None:
+            messages.append({"role": "user", "content": content})
+            continue
+        call_id = str(restored.get("tool_call_id") or "")
+        if call_id and _holds_call(messages, call_id):
+            messages.append(restored)
+            continue
+        name = str(restored.get("name") or "")
+        output = restored.get("content")
+        messages.append({
+            "role": "user",
+            "content": f"{name} finished:\n{_text(output)}",
+            "tool_call_id": call_id,
+            "name": name,
+            "output": output,
+        })
+    return messages
+
+
+def _model_from_memory(content: str) -> dict[str, Any]:
+    payload: Any = None
+    if content.startswith("{"):
+        try:
+            payload = json.loads(content)
+        except json.JSONDecodeError:
+            payload = None
+    turn = turn_from_payload(payload)
+    if turn is None:
+        return {"role": "assistant", "content": content}
+    calls = _named_calls(turn)
+    if calls:
+        return _assistant_message(_assistant_blocks(turn, calls), turn)
+    return _assistant_message(turn.text(), turn)
+
+
+def _tool_from_memory(content: str) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(content) if content.startswith("{") else None
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict) or payload.get("type") != "tool-result":
+        return None
+    message: dict[str, Any] = {
+        "role": "tool",
+        "content": payload.get("output"),
+        "tool_call_id": str(payload.get("request_id") or ""),
+    }
+    if payload.get("name"):
+        message["name"] = str(payload["name"])
+    return message
+
+
+def _holds_call(messages: list[dict[str, Any]], call_id: str) -> bool:
+    """Whether the latest assistant message still holds this tool call."""
+
+    for message in reversed(messages):
+        if message.get("role") != "assistant":
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            return False
+        return any(
+            isinstance(block, dict)
+            and block.get("type") == "tool-call"
+            and str(block.get("id") or "") == call_id
+            for block in content
+        )
+    return False
+
+
+def _arguments(value: Any) -> dict[str, Any]:
+    """Tool arguments. A JSON object that arrived as text is still that object."""
+
+    if isinstance(value, str):
+        try:
+            value = json.loads(value) if value.strip() else {}
+        except json.JSONDecodeError:
+            return {}
+    if isinstance(value, dict):
+        return value
+    return {}
+
+
+def _queued_signals(raw: Any) -> list[dict[str, Any]] | None:
+    """Signals the kernel returned instead of running the model. None for anything else."""
+
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else None
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(raw, dict) or raw.get("type") != "signals":
+        return None
+    items = raw.get("items")
+    if not isinstance(items, list):
+        return None
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _json_object(value: Any) -> str:
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value) if value else {}
+        except json.JSONDecodeError:
+            parsed = {"value": value}
+    elif isinstance(value, dict):
+        parsed = value
+    elif value is None:
+        parsed = {}
+    else:
+        parsed = {"value": value}
+    if not isinstance(parsed, dict):
+        parsed = {"value": parsed}
+    return json.dumps(parsed, ensure_ascii=False)

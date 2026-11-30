@@ -28,6 +28,22 @@ def test_resizing_copies_the_current_card_to_new_cores() -> None:
     ]
 
 
+def test_a_repeat_use_keeps_the_applied_model_and_address() -> None:
+    cores = Cores()
+    cores.use(
+        "model.openai_chat_model",
+        (("model", "gpt-6.2-astra"), ("base_url", "https://eapi.site/v1")),
+    )
+
+    cores.use("model.openai_chat_model")
+
+    card = cores.model.card
+    assert card is not None
+    assert card.model == "gpt-6.2-astra"
+    assert card.call_params["model"] == "gpt-6.2-astra"
+    assert card.call_params["base_url"] == "https://eapi.site/v1"
+
+
 def test_resizing_rejects_zero_and_can_shrink_when_idle() -> None:
     cores = Cores(3)
 

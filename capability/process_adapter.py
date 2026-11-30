@@ -88,25 +88,6 @@ class ProcessAdapter:
         params.update(self._resource_params.get(kind) or {})
         return params
 
-    def describe(self) -> dict[str, Any]:
-        """Tools this process can name before it is ready.
-
-        A plugin without ``live_tool_schemas`` reports nothing. A plugin that
-        fails reports an empty list and its own sentence.
-        """
-
-        reporter = _find(self._modules, "live_tool_schemas")
-        if reporter is None:
-            return {}
-        try:
-            rows = reporter()
-        except Exception as exc:
-            text = str(exc).strip() or type(exc).__name__
-            return {"schemas": [], "note": text}
-        if not isinstance(rows, list):
-            return {"schemas": [], "note": "This process offered no tools"}
-        return {"schemas": rows}
-
     def shutdown(self) -> None:
         if self._room is not None:
             from kernel.environment import bind_room
@@ -149,14 +130,10 @@ def _kind_name(kind: object) -> str:
 
 
 def _find_load(modules: list[Any]) -> Any | None:
-    return _find(modules, "load")
-
-
-def _find(modules: list[Any], name: str) -> Any | None:
     for module in modules:
-        found = getattr(module, name, None)
-        if callable(found):
-            return found
+        loader = getattr(module, "load", None)
+        if inspect.isfunction(loader):
+            return loader
     return None
 
 

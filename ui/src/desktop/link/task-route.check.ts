@@ -273,4 +273,16 @@ capability = reduceKernelEvent(
 );
 if (capability.turns.length !== 0) throw new Error("a capability call was written into the chat");
 
+const receipt = '{"state":"continue","pointer":"answer","body":"你好！有什么我可以帮你的吗？"}';
+let shown = appendLoopUser(initialUiState(), { capability: "agent_loop", text: "你好" });
+shown = reduceKernelEvent(shown, event("process.started", { capability: "agent_loop" }, { pid: 30 }));
+shown = reduceKernelEvent(
+  shown,
+  event("turn.completed", { result: receipt }, { pid: 30, turn_id: "turn-answer" }),
+);
+const bubble = hostedMessages(shown, "agent_loop", "30").map((item) => item.text);
+if (bubble.join("|") !== "你好|你好！有什么我可以帮你的吗？") {
+  throw new Error(`the answer receipt stayed wrapped: ${bubble.join("|")}`);
+}
+
 console.log("task routing checks passed");

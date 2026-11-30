@@ -14,8 +14,6 @@
 
 `open_adapter` 先换上这次启动定好的工作目录，并核对要读的环境变量名字。代码里这一步叫 `apply()`，作用的对象是 [`kernel/environment`](../../environment/README.cn.md) 里的 `KernelEnvironment`。然后再按激活里的路径加载模块。某个模块有 `create_adapter` 时，用它造适配器并 `initialize`。没有的话，工作目录已经换好，但返回的是没有适配器。打开中途失败会先关掉已经造好的适配器，再把错误抛出去。
 
-`serve_stdio` 在写出 `ready` 之前让适配器 `describe` 自己。描述里的 `schemas` 和 `note` 抄到这一行上。描述失败就不带这两项，进程仍然就绪。
-
 `close_adapter` 调用 `shutdown`。再关一次也没有事。
 
 `serve_capability` 在同一次调用里打开再关掉，并在结束时用 pid 回调 `on_exit`。适合跑完就走的一次。

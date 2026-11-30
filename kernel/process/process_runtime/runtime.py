@@ -126,7 +126,7 @@ def serve_stdio(
         _write_line(outgoing, {"event": "error", "error": str(exc)})
         return
     pid = int(activation.get("pid") or 0)
-    _write_line(outgoing, _ready_line(pid, adapter))
+    _write_line(outgoing, {"event": "ready", "pid": pid})
     try:
         _serve_steps(incoming, outgoing, adapter, activation, pid)
     finally:
@@ -217,28 +217,6 @@ def _dispatch(adapter: Any | None, message: dict[str, Any], pid: int) -> dict[st
             "error": str(error),
         }
     return {"event": "result", "result": result}
-
-
-def _ready_line(pid: int, adapter: Any | None) -> dict[str, Any]:
-    """The ready line. A description is copied through; a failure leaves it off."""
-
-    line: dict[str, Any] = {"event": "ready", "pid": pid}
-    describe = getattr(adapter, "describe", None)
-    if not callable(describe):
-        return line
-    try:
-        found = describe()
-    except Exception:
-        return line
-    if not isinstance(found, dict):
-        return line
-    schemas = found.get("schemas")
-    if isinstance(schemas, list):
-        line["schemas"] = schemas
-    note = found.get("note")
-    if isinstance(note, str) and note.strip():
-        line["note"] = note.strip()
-    return line
 
 
 def _adapter_is_async(adapter: Any) -> bool:

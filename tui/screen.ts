@@ -43,7 +43,6 @@ export type ScreenState = {
   focus?: Focus
   status: 'ready' | 'running'
   runningTurns?: number
-  files?: number
   notice?: string
   turns: Turn[]
 }
@@ -584,11 +583,9 @@ const statusLine = (state: ScreenState, width: number) => {
   const paused = state.follow === false ? ' │ follow paused' : ''
   const clerk = state.clerk === 'here' ? 'clerk here' : 'clerk away'
   const note = state.notice ? ` │ ${state.notice}` : ''
-  const files = state.files ?? 0
-  const picked = files > 0 ? ` │ files ${files}` : ''
   const running = state.runningTurns ?? 0
   const status = running > 0 ? `running ${running}` : state.status
-  const full = `${status} │ ${clerk} │ ${focusLabel}${paused}${picked}${note} │ /help`
+  const full = `${status} │ ${clerk} │ ${focusLabel}${paused}${note} │ /help`
   const maxText = Math.max(8, width - 6)
   const text = ` ${clip(full, maxText)} `
   const fillWidth = Math.max(2, width - displayWidth(text))
@@ -756,7 +753,6 @@ export const helpText = [
   'double-click        copy the word under the pointer',
   'triple-click        copy the whole line under the pointer',
   'right-click / Ctrl+V  paste into the input line',
-  '@path                attach a file or image after --; quote a path that contains spaces',
   'Every other line goes to the Linope terminal, for example process list or create file.md'
 ].join('\n')
 

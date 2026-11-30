@@ -353,127 +353,6 @@ def test_a_queued_signal_lands_before_the_model_is_asked_again() -> None:
     assert loop.land(CommandResult(result="目录里有这些。")) == "目录里有这些。"
 
 
-def _assert_results_follow_their_calls(messages: list[dict]) -> None:
-    """What the chat API checks: tool results sit directly after the calls they answer."""
-
-    waiting: set[str] = set()
-    for message in messages:
-        if message["role"] == "tool":
-            assert message["tool_call_id"] in waiting, message
-            waiting.discard(message["tool_call_id"])
-            continue
-        assert not waiting, f"{sorted(waiting)} had no result before {message}"
-        content = message.get("content")
-        if message["role"] == "assistant" and isinstance(content, list):
-            waiting = {block["id"] for block in content if block.get("type") == "tool-call"}
-    assert not waiting, f"{sorted(waiting)} had no result"
-
-
-def test_a_late_result_does_not_split_the_next_calls_from_their_results() -> None:
-    catalog = _catalog()
-    catalog["tools.weather"] = {
-        "schemas": [{
-            "name": "weather",
-            "description": "Weather.",
-            "parameters": {"type": "object", "properties": {"day": {"type": "string"}}},
-        }],
-    }
-
-    def submit(line: str) -> CommandResult:
-        if line.startswith("show "):
-            return CommandResult(result="{}")
-        raise AssertionError(line)
-
-    def calls(first: str, second: str) -> CommandResult:
-        return CommandResult(result={
-            "type": "model_turn",
-            "blocks": [
-                {"type": "tool-call", "id": first, "name": "tools.read", "arguments": {"file_path": "note.txt"}},
-                {"type": "tool-call", "id": second, "name": "tools.weather", "arguments": {"day": "today"}},
-            ],
-        })
-
-    loop = Loop(
-        {"model": "model.openai_chat_model", "tools": ["tools.read", "tools.weather"]},
-        submit,
-        catalog=catalog,
-        identity="",
-    )
-    loop.bind(41, "41")
-    loop._model_ready = True
-    loop._pids["tools.read"] = 8
-    loop._pids["tools.weather"] = 9
-    loop.prepare("读一下 note.txt，再查一下今天的天气。")
-    assert loop.land(calls("call-1", "call-2")) is None
-    loop.step()
-    loop.land_signal([{"call_id": "call-2", "result": "sunny", "error": ""}])
-    assert loop.step()["pc"] == "ask_model"
-    assert loop.land(calls("call-3", "call-4")) is None
-    loop.step()
-    loop.land_signal([{"call_id": "call-1", "result": "note", "error": ""}])
-    assert loop.step()["pc"] == "ask_model"
-    assert loop.land(CommandResult(result={
-        "type": "signals",
-        "items": [{"call_id": "call-3", "result": "note again", "error": ""}],
-    })) is None
-
-    messages = json.loads(loop.step()["line"].split(" -- ", 1)[1])["messages"]
-
-    _assert_results_follow_their_calls(messages)
-    assert messages[-2:] == [
-        {"role": "user", "content": "tools.read finished:\nnote"},
-        {"role": "user", "content": "tools.read finished:\nnote again"},
-    ]
-    assert {"role": "tool", "name": "tools.weather", "tool_call_id": "call-2", "content": "sunny"} in messages
-    sent = json.dumps(messages, ensure_ascii=False)
-    assert "call-1" not in sent
-    assert "call-3" not in sent
-    assert "call-4" not in sent
-
-
-def test_saved_rows_keep_tool_results_beside_their_calls() -> None:
-    from capability.agent_loop.linope import memory
-
-    def model_row(*ids: str) -> dict:
-        return {"kind": "model", "content": json.dumps({
-            "type": "model_turn",
-            "blocks": [
-                {"type": "tool-call", "id": call_id, "name": "tools.read", "arguments": {}}
-                for call_id in ids
-            ],
-            "finish_reason": "stop",
-        })}
-
-    def tool_row(call_id: str, output: str) -> dict:
-        return {"kind": "tool", "content": json.dumps({
-            "type": "tool-result",
-            "request_id": call_id,
-            "name": "tools.read",
-            "output": output,
-        })}
-
-    messages = memory.messages_from_rows([
-        {"kind": "user", "content": "read both"},
-        model_row("call-1", "call-2"),
-        tool_row("call-2", "two"),
-        model_row("call-3", "call-4"),
-        tool_row("call-1", "one"),
-        tool_row("call-3", "three"),
-        tool_row("call-4", "four"),
-        {"kind": "model", "content": "done"},
-    ])
-
-    assert [message["role"] for message in messages] == [
-        "user", "assistant", "tool", "assistant", "user", "user", "user", "assistant",
-    ]
-    assert messages[2]["tool_call_id"] == "call-2"
-    assert [message["content"] for message in messages[4:7]] == [
-        "tools.read finished:\none",
-        "tools.read finished:\nthree",
-        "tools.read finished:\nfour",
-    ]
-
-
 def test_the_next_model_line_keeps_the_reasoning() -> None:
     def submit(line: str) -> CommandResult:
         if line.startswith("show "):
@@ -595,89 +474,17 @@ def test_two_tools_that_share_a_call_name_fail() -> None:
         Loop(_settings(["tools.a.b", "tools.a_b"]), lambda _line: CommandResult(), catalog=catalog, identity="")
 
 
-def test_a_tool_without_a_schema_is_read_when_it_starts() -> None:
-    lines: list[str] = []
-
-    def submit(line: str) -> CommandResult:
-        lines.append(line)
-        if line == "process start tools.other":
-            return CommandResult(result={"processes": [{
-                "pid": 9,
-                "capability": "tools.other",
-                "schemas": [{"name": "other", "description": "Other", "parameters": {"type": "object"}}],
-            }]})
-        raise AssertionError(line)
-
-    loop = Loop(_settings(["tools.other"]), submit, catalog={"tools.other": {}}, identity="")
-    assert loop.tools == ()
-    assert loop.collect_reported_tools() == ""
-    assert [(tool.capability, tool.name, tool.remote_name) for tool in loop.tools] == [
-        ("tools.other", "other", "other")
-    ]
-    assert loop.collect_reported_tools() == ""
-    assert lines == ["process start tools.other"]
+def test_a_configured_tool_without_a_schema_fails() -> None:
+    with pytest.raises(ValueError, match="tools.other"):
+        Loop(
+            _settings(["tools.other"]),
+            lambda _line: CommandResult(),
+            catalog={"tools.other": {}},
+            identity="",
+        )
 
 
-def test_an_empty_start_is_said_once_and_tried_again() -> None:
-    lines: list[str] = []
-    starts = {"n": 0}
-
-    def submit(line: str) -> CommandResult:
-        lines.append(line)
-        if line == "process stop 9":
-            return CommandResult(result={"stopped": 9})
-        if line == "process start tools.other":
-            starts["n"] += 1
-            if starts["n"] == 1:
-                return CommandResult(result={"processes": [{
-                    "pid": 9,
-                    "capability": "tools.other",
-                    "note": "not ready",
-                }]})
-            return CommandResult(result={"processes": [{
-                "pid": 10,
-                "capability": "tools.other",
-                "schemas": [{"name": "other", "description": "", "parameters": {}}],
-            }]})
-        raise AssertionError(line)
-
-    loop = Loop(_settings(["tools.other"]), submit, catalog={"tools.other": {}}, identity="")
-    assert loop.collect_reported_tools() == "not ready"
-    assert loop.collect_reported_tools() == ""
-    assert [tool.name for tool in loop.tools] == ["other"]
-    assert lines == ["process start tools.other", "process stop 9", "process start tools.other"]
-
-
-def test_a_start_that_offers_nothing_is_said_once() -> None:
-    lines: list[str] = []
-
-    def submit(line: str) -> CommandResult:
-        lines.append(line)
-        if line.startswith("process stop "):
-            return CommandResult(result={"stopped": 9})
-        if line == "process start tools.other":
-            return CommandResult(result={"processes": [{"pid": 9, "capability": "tools.other"}]})
-        raise AssertionError(line)
-
-    loop = Loop(_settings(["tools.other"]), submit, catalog={"tools.other": {}}, identity="")
-    assert loop.collect_reported_tools() == "tools.other offered no tools"
-    assert loop.collect_reported_tools() == ""
-    assert loop.tools == ()
-    assert lines == ["process start tools.other", "process stop 9", "process start tools.other"]
-
-
-def test_a_start_that_fails_fails_the_turn() -> None:
-    def submit(line: str) -> CommandResult:
-        if line == "process start tools.other":
-            return CommandResult(error="Unknown capability instance 'tools.other'")
-        raise AssertionError(line)
-
-    loop = Loop(_settings(["tools.other"]), submit, catalog={"tools.other": {}}, identity="")
-    with pytest.raises(RuntimeError, match="Unknown capability"):
-        loop.collect_reported_tools()
-
-
-def _reported_rows() -> list[dict]:
+def _hub_rows() -> list[dict]:
     return [{
         "name": "time-get_current_time",
         "description": "Current time",
@@ -696,18 +503,54 @@ def _reported_rows() -> list[dict]:
     }]
 
 
-def test_a_reported_tool_is_called_with_its_name() -> None:
+def test_the_hub_name_is_not_handed_to_the_loop() -> None:
+    from capability.agent_loop.linope.__main__ import _without_hub
+
+    settings = _without_hub(_settings(["tools.read", "tools.mcp_tool_manager"]))
+    loop = Loop(settings, lambda _line: CommandResult(), catalog=_catalog(), identity="")
+    assert [tool.capability for tool in loop.tools] == ["tools.read"]
+
+
+def test_mcp_tools_fail_when_the_hub_is_down() -> None:
+    from capability.agent_loop.linope.__main__ import _RemoteTools
+
+    calls = {"n": 0}
+    lines: list[str] = []
+
+    def discover() -> list[dict]:
+        calls["n"] += 1
+        raise RuntimeError("MCPHub is not running at http://127.0.0.1:3000/mcp")
+
+    def submit(line: str) -> CommandResult:
+        lines.append(line)
+        if line == "model use model.openai_chat_model":
+            return CommandResult(result={"configured": True})
+        if line.startswith("model run -- "):
+            body = json.loads(line.split(" -- ", 1)[1])
+            assert body["tools"] == []
+            return CommandResult(result="你好，我们聊吧。")
+        raise AssertionError(line)
+
+    loop = Loop(_settings([]), submit, catalog={}, identity="")
+    remote = _RemoteTools("tools.mcp_tool_manager", discover)
+    remote.install(loop)
+    remote.install(loop)
+    assert calls["n"] == 1
+    assert loop.tools == ()
+    assert _drive(loop, "你好，请你和我聊聊天吧") == "你好，我们聊吧。"
+    assert not any(line.startswith("process start ") for line in lines)
+
+
+def test_a_hub_tool_is_called_with_its_name() -> None:
+    from capability.agent_loop.linope.__main__ import _RemoteTools
+
     lines: list[str] = []
     asked = {"n": 0}
 
     def submit(line: str) -> CommandResult:
         lines.append(line)
-        if line == "process start tools.remote_source":
-            return CommandResult(result={"processes": [{
-                "pid": 12,
-                "capability": "tools.remote_source",
-                "schemas": _reported_rows(),
-            }]})
+        if line == "process start tools.mcp_tool_manager":
+            return CommandResult(result={"processes": [{"pid": 12, "capability": "tools.mcp_tool_manager"}]})
         if line == "model use model.openai_chat_model":
             return CommandResult(result={"configured": True})
         if line.startswith("model run -- "):
@@ -719,24 +562,21 @@ def test_a_reported_tool_is_called_with_its_name() -> None:
             return CommandResult(result="现在是 UTC 零点。")
         if line == 'load tool 12 -- {"name": "time-get_current_time", "arguments": {"timezone": "UTC"}}':
             return CommandResult(result="2026-11-20T00:00:00Z")
-        if line.startswith("show "):
-            return CommandResult(result={})
         raise AssertionError(line)
 
-    loop = Loop(
-        {"model": "model.openai_chat_model", "tools": ["tools.remote_source"]},
-        submit,
-        catalog={"tools.remote_source": {}},
-        identity="",
-    )
-    assert loop.collect_reported_tools() == ""
+    loop = Loop(_settings([]), submit, catalog={}, identity="")
+    remote = _RemoteTools("tools.mcp_tool_manager", _hub_rows)
+    remote.install(loop)
+    remote.install(loop)
     answer = _drive(loop, "现在几点？")
 
     assert answer == "现在是 UTC 零点。"
-    assert lines[0] == "process start tools.remote_source"
-    body = json.loads(lines[2].split(" -- ", 1)[1])
+    assert lines[0] == "model use model.openai_chat_model"
+    body = json.loads(lines[1].split(" -- ", 1)[1])
     assert [tool["name"] for tool in body["tools"]] == ["time-get_current_time", "fetch-fetch"]
-    assert lines.count("process start tools.remote_source") == 1
+    assert '"name": "list"' not in "\n".join(lines)
+    assert lines.count("process start tools.mcp_tool_manager") == 1
+    assert lines.index("process start tools.mcp_tool_manager") > 1
 
 
 def test_a_turn_returns_the_tool_rows_it_produced() -> None:

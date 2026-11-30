@@ -12,7 +12,6 @@ Commands return structured values and errors to the host adapter. The kernel doe
 
 ```text
 linope process start <capability> [--change topic=value] [--count count] [--share resource kind] [--with kind=identity] [--once] [--ping]
-linope process stop <pid>
 linope process list
 linope process show <pid> [address]
 linope process trace <pid>
@@ -39,8 +38,6 @@ Inside a living window the same words run against that window. Outside it, `list
 A capability with no usable profile stops before the process is created. `--share` of a kind the contract refuses, including a name that is not a resource, fails the start.
 
 Without `--once` the command stays until the process exits or the window stops.
-
-`process stop <pid>` closes that process in this window, returns its leases, and emits `process.closed`. It runs only inside a living window.
 
 ### Lines in the window
 

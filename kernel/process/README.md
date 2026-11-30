@@ -29,7 +29,7 @@ Files in this directory own the record. The start command is [`kernel/command/pr
 
 ## Which tools a model may use
 
-A folder under [`capability/tools`](../../capability/tools/README.md) only places the file. Which commands a page offers is decided by [`capability/agent_loop`](../../capability/agent_loop/linope/loop.py). The kernel does not choose by tool name, and it does not mark a tool read-only because of that name. A program may put `schemas` and `note` on its `ready` line. Those two values are copied onto the `process start` reply and are not interpreted here.
+A folder under [`capability/tools`](../../capability/tools/README.md) only places the file. Which commands a page offers is decided by [`capability/agent_loop`](../../capability/agent_loop/linope/loop.py). The kernel does not choose by tool name, and it does not mark a tool read-only because of that name.
 
 Sandbox modes live in [`capability/sandbox`](../../capability/sandbox/README.md). When nobody names one, the default is `read-only`. `permission` is still a `--change` on start. `reconcile.py` records it as a `sandbox/mode` event for the session. [`kernel/environment`](../environment/README.md) enforces the mode on the room: a read-only room rejects file writes, and a confined mode wraps external commands.
 

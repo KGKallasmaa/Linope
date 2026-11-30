@@ -49,8 +49,6 @@ class CapabilityProcess:
         self._exchange_lock = threading.Lock()
         self._exchange_count = 0
         self._accepts_threads = False
-        self._schemas: list[Any] | None = None
-        self._report = ""
         self._in_talk = False
         self._on_notice: Callable[[dict[str, Any]], None] | None = None
         self._exchange_message: dict[str, Any] = {}
@@ -83,18 +81,6 @@ class CapabilityProcess:
         """True after ``ready`` says this program can hold more than one turn."""
 
         return bool(self._accepts_threads)
-
-    @property
-    def schemas(self) -> list[Any] | None:
-        """Tools this program reported on ``ready``. None when it reported none."""
-
-        return self._schemas
-
-    @property
-    def note(self) -> str:
-        """One sentence this program reported on ``ready``. Empty when it said nothing."""
-
-        return self._report
 
     def channel_name(self) -> str:
         """The network channel this process asked for. Empty when it has none."""
@@ -140,10 +126,6 @@ class CapabilityProcess:
             self._abandon_child(child)
             raise RuntimeError(str(reply.get("error") or "This capability's program is not ready"))
         self._accepts_threads = reply.get("threads") is True
-        schemas = reply.get("schemas")
-        self._schemas = list(schemas) if isinstance(schemas, list) else None
-        note = reply.get("note")
-        self._report = note.strip() if isinstance(note, str) else ""
         self._ready = True
         self._os_pid = int(self.activation.pid)
         self.status = ProcessStatus.RUNNING

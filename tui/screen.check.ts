@@ -270,6 +270,14 @@ const typed = historyOf('**保持** # 原样', 'user')
 assert.equal(stripAnsi(typed).includes('**保持**'), true)
 assert.equal(stripAnsi(typed).includes('# 原样'), true)
 
+const receipt = '{"state":"continue","pointer":"answer","body":"你好！有什么我可以帮你的吗？"}'
+const spoken = historyOf(receipt, 'assistant')
+assert.equal(stripAnsi(spoken).includes('state'), false)
+assert.equal(stripAnsi(spoken).includes('你好！有什么我可以帮你的吗？'), true)
+const kept = historyOf(receipt, 'user')
+assert.equal(stripAnsi(kept).includes('state'), true)
+assert.equal(stripAnsi(kept).includes('pointer'), true)
+
 const wrappedBold = wrapText(`\x1b[1m${'中'.repeat(10)}\x1b[22m`, 4)
 assert.equal(stripAnsi(wrappedBold.join('')), '中'.repeat(10))
 assert.ok(wrappedBold.every(line => displayWidth(line) <= 4))
