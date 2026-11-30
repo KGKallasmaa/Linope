@@ -791,17 +791,34 @@ function modelContent(value: unknown): { reasoning: string; text: string } {
       );
       return {
         reasoning: content.reasoning.filter(Boolean).join("\n"),
-        text: stripHiddenReasoning(content.text.filter(Boolean).join("\n")),
+        text: displayText(content.text.filter(Boolean).join("\n")),
       };
     }
   }
+  const spoken = answerText(payload);
+  if (spoken !== null) return { reasoning: "", text: displayText(spoken) };
   if (typeof value === "string") {
-    return { reasoning: "", text: stripHiddenReasoning(value) };
+    return { reasoning: "", text: displayText(value) };
   }
   return {
     reasoning: "",
     text: value === undefined || value === null ? "" : JSON.stringify(value),
   };
+}
+
+function displayText(value: string): string {
+  const stripped = stripHiddenReasoning(value);
+  return answerText(stripped) ?? stripped;
+}
+
+function answerText(value: unknown): string | null {
+  const payload = typeof value === "string" ? parseJson(value.trim()) : value;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const page = payload as { body?: unknown; pointer?: unknown; state?: unknown };
+  if (page.state !== "continue" || page.pointer !== "answer" || typeof page.body !== "string") {
+    return null;
+  }
+  return page.body;
 }
 
 function stripHiddenReasoning(value: string): string {

@@ -169,8 +169,26 @@ const renderLine = (line: string, width: number, restore: string) => {
   return styled(shown, marks, plain(), restore)
 }
 
+const answerBody = (text: string): string | null => {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{')) return null
+  try {
+    const payload = JSON.parse(trimmed) as { body?: unknown; pointer?: unknown; state?: unknown }
+    if (
+      payload?.state === 'continue' &&
+      payload.pointer === 'answer' &&
+      typeof payload.body === 'string'
+    ) {
+      return payload.body
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 export function renderMarkdown(text: string, width: number, restore: string): string {
-  const lines = text.split(/\r?\n/)
+  const lines = (answerBody(text) ?? text).split(/\r?\n/)
   const out: string[] = []
   let fence: { char: string; length: number } | null = null
 

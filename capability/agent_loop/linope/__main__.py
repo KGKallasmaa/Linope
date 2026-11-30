@@ -52,7 +52,7 @@ def main() -> None:
 
 
 class _RemoteTools:
-    """One list from MCPHub. Turns wait, and the tools are installed once."""
+    """One list from MCPHub. Turns wait once. A failed list is skipped."""
 
     def __init__(self, capability: str, discover: Discover | None = None) -> None:
         self.capability = capability
@@ -80,14 +80,15 @@ class _RemoteTools:
             self._ready.set()
 
     def install(self, session: Loop) -> None:
-        """Block until the list is in, then add those tools to the shared table."""
+        """Wait for the list, then add those tools. A failed list leaves the turn going."""
 
         self._ready.wait()
         with self._lock:
             if self._installed:
                 return
             if self._error is not None:
-                raise self._error
+                self._installed = True
+                return
             session.tools = adopt_remote_tools(session.tools, self.capability, self._rows or [])
             self._installed = True
 

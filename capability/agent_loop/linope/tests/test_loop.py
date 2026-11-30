@@ -515,19 +515,30 @@ def test_mcp_tools_fail_when_the_hub_is_down() -> None:
     from capability.agent_loop.linope.__main__ import _RemoteTools
 
     calls = {"n": 0}
+    lines: list[str] = []
 
     def discover() -> list[dict]:
         calls["n"] += 1
         raise RuntimeError("MCPHub is not running at http://127.0.0.1:3000/mcp")
 
-    loop = Loop(_settings([]), lambda _line: CommandResult(), catalog={}, identity="")
+    def submit(line: str) -> CommandResult:
+        lines.append(line)
+        if line == "model use model.openai_chat_model":
+            return CommandResult(result={"configured": True})
+        if line.startswith("model run -- "):
+            body = json.loads(line.split(" -- ", 1)[1])
+            assert body["tools"] == []
+            return CommandResult(result="你好，我们聊吧。")
+        raise AssertionError(line)
+
+    loop = Loop(_settings([]), submit, catalog={}, identity="")
     remote = _RemoteTools("tools.mcp_tool_manager", discover)
-    with pytest.raises(RuntimeError, match="MCPHub is not running"):
-        remote.install(loop)
-    with pytest.raises(RuntimeError, match="MCPHub is not running"):
-        remote.install(loop)
+    remote.install(loop)
+    remote.install(loop)
     assert calls["n"] == 1
     assert loop.tools == ()
+    assert _drive(loop, "你好，请你和我聊聊天吧") == "你好，我们聊吧。"
+    assert not any(line.startswith("process start ") for line in lines)
 
 
 def test_a_hub_tool_is_called_with_its_name() -> None:

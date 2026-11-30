@@ -23,7 +23,7 @@ process starts. `tools.mcp_tool_manager` names MCPHub. After `ready`, the
 process asks MCPHub for the tools it is serving and installs them before
 `prepare`. The loop then starts that capability like any other tool, and the
 call body is the remote tool name plus the arguments. When MCPHub is down,
-the turn fails and the process stays ready.
+that list is skipped and the turn continues without those tools.
 
 Several tools run together. The kernel numbers each tool thread and keeps the call id in its registers. Each finished tool comes back as one signal, and the loop writes the next `model run` without waiting for the rest. Finished results that are still queued come back before that model run starts. A command error is that tool's result.
 

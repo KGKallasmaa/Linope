@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from typing import Any
 
 from kernel.scheduler.model_scheduler.model import Model, ModelCard, _load_card
@@ -91,15 +92,27 @@ class Cores:
         *,
         env_file: str = "",
     ) -> dict[str, Any]:
-        """Install one effective card on every model core."""
+        """Install one effective card on every model core.
+
+        A repeat for the same card with no new changes keeps the model name
+        and address already applied. The first install still loads the card.
+        """
 
         with self._lock:
             if any(model.busy for model in self._models):
                 raise RuntimeError("model_busy")
-            card = _load_card(capability, changes, env_file=env_file)
-            for model in self._models:
-                model.install_card(card)
+            name = str(capability or "").strip()
+            current = self._models[0].card if self._models else None
+            if not changes and current is not None and current.capability == name:
+                if env_file and env_file != current.env_file:
+                    self._install(_with_env_file(current, env_file))
+                return self.info()
+            self._install(_load_card(capability, changes, env_file=env_file))
             return self.info()
+
+    def _install(self, card: ModelCard) -> None:
+        for model in self._models:
+            model.install_card(card)
 
     def run(self, body: Any, *, on_notice: Any = None) -> Any:
         """Run directly on the first currently free model core."""
@@ -121,6 +134,10 @@ class Cores:
             result = self._models[0].info()
             result["cores"] = len(self._models)
             return result
+
+
+def _with_env_file(card: ModelCard, env_file: str) -> ModelCard:
+    return replace(card, env_file=env_file)
 
 
 def _new_model(card: ModelCard | None) -> Model:
