@@ -37,6 +37,7 @@ class _Script:
         self._script = list(script)
         self._box: Queue[dict[str, str]] = Queue()
         self._open = False
+        self._on_notice = None
 
     def begin_exchange(
         self,
@@ -45,9 +46,10 @@ class _Script:
         *,
         wait: float | None = 0,
     ) -> bool:
-        del message, on_notice, wait
+        del message, wait
         if self._open:
             raise RuntimeError("This process is already being asked")
+        self._on_notice = on_notice if callable(on_notice) else None
         self._open = True
         self._push()
         return True
@@ -67,9 +69,15 @@ class _Script:
         self._open = False
 
     def _push(self) -> None:
-        if not self._script:
+        while self._script:
+            line = self._script.pop(0)
+            if line.get("event") == "notice":
+                notice = line.get("notice")
+                if callable(self._on_notice) and isinstance(notice, dict):
+                    self._on_notice(dict(notice))
+                continue
+            self._box.put(line)
             return
-        self._box.put(self._script.pop(0))
 
 
 def _seat(pid: int, name: str, *, slot: str = "") -> _Script:
@@ -113,6 +121,57 @@ def test_one_process_asks_then_reads_then_asks_again() -> None:
         event.kind == "turn.completed" and event.data.get("result") == "file-answer"
         for event in sink.events
     )
+
+
+def test_a_progress_notice_stays_on_the_turn() -> None:
+    agent = _Script(
+        41,
+        "agent_loop",
+        [
+            {
+                "event": "notice",
+                "notice": {
+                    "kind": "agent.progress",
+                    "text": "MCPHub is not running at http://127.0.0.1:3000/mcp",
+                },
+            },
+            {"event": "command", "line": "model run -- hello"},
+            {"event": "result", "result": "the file says"},
+        ],
+    )
+    sink = CollectingEventSink()
+    clerk = KernelRuntime(sink)
+    clerk._items.append(("agent_loop", agent))
+    clerk.drive.model.run = lambda body, **_kwargs: "the file says"
+    clerk.drive.run_command = lambda line: "ok"
+    assert clerk.serve(lines=["load message 41 -- read the file", "exit"]) == 0
+    progress = [
+        event
+        for event in sink.events
+        if event.kind == "capability.notice" and event.data.get("kind") == "agent.progress"
+    ]
+    assert [event.data.get("text") for event in progress] == [
+        "MCPHub is not running at http://127.0.0.1:3000/mcp"
+    ]
+    completed = [event for event in sink.events if event.kind == "turn.completed"]
+    assert [event.data.get("result") for event in completed] == ["the file says"]
+    assert all("error" not in event.data for event in completed)
+
+
+def test_a_model_delta_on_the_listen_path_keeps_its_kind() -> None:
+    sink = CollectingEventSink()
+    clerk = KernelRuntime(sink)
+    agent = _seat(41, "agent_loop")
+    turn = SimpleNamespace(key="41", request_id="request-1", process=agent)
+    clerk.drive._publish_listen_notice(turn, {"kind": "model.delta", "text": "hello"})
+    clerk.drive._publish_listen_notice(
+        turn,
+        {"kind": "agent.progress", "text": "MCPHub is not running at http://127.0.0.1:3000/mcp"},
+    )
+    assert [(event.kind, event.data.get("text")) for event in sink.events] == [
+        ("model.delta", "hello"),
+        ("capability.notice", "MCPHub is not running at http://127.0.0.1:3000/mcp"),
+    ]
 
 
 def test_a_file_read_lends_the_model_to_the_other_process() -> None:

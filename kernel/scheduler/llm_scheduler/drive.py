@@ -150,7 +150,7 @@ class Drive:
         self._mark(turn)
         self.turns[turn.key] = turn
         try:
-            process.begin_exchange(message)
+            process.begin_exchange(message, on_notice=self._listen_notice(turn))
         except Exception as exc:
             self._finish(turn, error=str(exc) or type(exc).__name__)
             return
@@ -427,6 +427,25 @@ class Drive:
                 turn.task.move("using_model")
             self._note_model(turn)
             self._start_model(turn)
+
+    def _listen_notice(self, turn: Turn):
+        """Forward one process notice. Progress uses the kind the screens already draw."""
+
+        def on_notice(payload: Any) -> None:
+            self._publish_listen_notice(turn, payload)
+
+        return on_notice
+
+    def _publish_listen_notice(self, turn: Turn, payload: Any) -> None:
+        if not isinstance(payload, dict):
+            return
+        notice = dict(payload)
+        if str(notice.get("kind") or "") == "agent.progress":
+            self._emit("capability.notice", notice, turn=turn)
+            return
+        from kernel.command.process.listen import _notice_handler
+
+        _notice_handler(self.runtime, turn.process)(notice)
 
     def _note_model(self, turn: Turn) -> None:
         from kernel.command.process.listen import _note

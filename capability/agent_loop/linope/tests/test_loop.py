@@ -511,23 +511,35 @@ def test_the_hub_name_is_not_handed_to_the_loop() -> None:
     assert [tool.capability for tool in loop.tools] == ["tools.read"]
 
 
-def test_mcp_tools_fail_when_the_hub_is_down() -> None:
+def test_mcp_tools_stay_local_when_the_hub_is_down() -> None:
     from capability.agent_loop.linope.__main__ import _RemoteTools
+    from capability.tools.external_tools.mcp.mcp_tool_manager_plugin import HubDown
 
     calls = {"n": 0}
 
     def discover() -> list[dict]:
         calls["n"] += 1
-        raise RuntimeError("MCPHub is not running at http://127.0.0.1:3000/mcp")
+        raise HubDown("MCPHub is not running at http://127.0.0.1:3000/mcp")
 
-    loop = Loop(_settings([]), lambda _line: CommandResult(), catalog={}, identity="")
+    loop = Loop(_settings(["tools.read"]), lambda _line: CommandResult(), catalog=_catalog(), identity="")
     remote = _RemoteTools("tools.mcp_tool_manager", discover)
-    with pytest.raises(RuntimeError, match="MCPHub is not running"):
-        remote.install(loop)
-    with pytest.raises(RuntimeError, match="MCPHub is not running"):
-        remote.install(loop)
+    assert remote.install(loop) == "MCPHub is not running at http://127.0.0.1:3000/mcp"
+    assert remote.install(loop) == ""
     assert calls["n"] == 1
-    assert loop.tools == ()
+    assert [tool.capability for tool in loop.tools] == ["tools.read"]
+
+
+def test_a_broken_hub_list_still_fails_the_install() -> None:
+    from capability.agent_loop.linope.__main__ import _RemoteTools
+
+    def discover() -> list[dict]:
+        raise RuntimeError("MCPHub returned no tools")
+
+    loop = Loop(_settings(["tools.read"]), lambda _line: CommandResult(), catalog=_catalog(), identity="")
+    remote = _RemoteTools("tools.mcp_tool_manager", discover)
+    with pytest.raises(RuntimeError, match="MCPHub returned no tools"):
+        remote.install(loop)
+    assert [tool.capability for tool in loop.tools] == ["tools.read"]
 
 
 def test_a_hub_tool_is_called_with_its_name() -> None:

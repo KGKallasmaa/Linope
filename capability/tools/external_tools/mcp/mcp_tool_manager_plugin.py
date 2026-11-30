@@ -23,6 +23,10 @@ _DEFAULT_URL = "http://127.0.0.1:3000/mcp"
 _HUB_FILE = Path(__file__).resolve().with_name("hub.json")
 
 
+class HubDown(RuntimeError):
+    """The local MCPHub did not accept a connection."""
+
+
 def load(kind, body, call_params=None):
     """Load one tool call. ``list`` returns the tools MCPHub is serving."""
 
@@ -108,7 +112,7 @@ async def _load(kind, body) -> str:
                 return await _use_session(session_streams=(read, write), name=name, arguments=arguments)
     except Exception as exc:
         if _hub_down(exc):
-            raise RuntimeError(f"MCPHub is not running at {url}") from exc
+            raise HubDown(f"MCPHub is not running at {url}") from exc
         raise
 
 

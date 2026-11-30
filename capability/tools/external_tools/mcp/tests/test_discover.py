@@ -39,9 +39,19 @@ def test_discover_tools_rejects_an_empty_list(monkeypatch) -> None:
 def test_discover_tools_reports_a_down_hub(monkeypatch) -> None:
     def load(kind, body, call_params=None):
         del kind, body, call_params
-        raise RuntimeError("MCPHub is not running at http://127.0.0.1:3000/mcp")
+        raise plugin.HubDown("MCPHub is not running at http://127.0.0.1:3000/mcp")
 
     monkeypatch.setattr(plugin, "load", load)
 
-    with pytest.raises(RuntimeError, match="MCPHub is not running at"):
+    with pytest.raises(plugin.HubDown, match="MCPHub is not running at"):
         plugin.discover_tools()
+
+
+def test_a_refused_connection_is_hub_down(monkeypatch) -> None:
+    def streamable_http_client(*_args, **_kwargs):
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr(plugin, "streamable_http_client", streamable_http_client)
+
+    with pytest.raises(plugin.HubDown, match="MCPHub is not running at http://127.0.0.1:3000/mcp"):
+        plugin.load("tool", {"name": "list"})

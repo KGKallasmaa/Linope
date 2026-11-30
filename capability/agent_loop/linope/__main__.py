@@ -60,12 +60,15 @@ class _RemoteTools:
         self._ready = threading.Event()
         self._lock = threading.Lock()
         self._error: BaseException | None = None
+        self._down = ""
         self._rows: list[dict[str, Any]] | None = None
         self._installed = False
         threading.Thread(target=self._fetch, name="linope-remote-tools", daemon=True).start()
 
     def _fetch(self) -> None:
         try:
+            from capability.tools.external_tools.mcp.mcp_tool_manager_plugin import HubDown
+
             discover = self._discover
             if discover is None:
                 from capability.tools.external_tools.mcp.mcp_tool_manager_plugin import (
@@ -74,22 +77,32 @@ class _RemoteTools:
 
                 discover = discover_tools
             self._rows = discover()
+        except HubDown as exc:
+            self._down = str(exc)
         except Exception as exc:
             self._error = exc
         finally:
             self._ready.set()
 
-    def install(self, session: Loop) -> None:
-        """Block until the list is in, then add those tools to the shared table."""
+    def install(self, session: Loop) -> str:
+        """Block until the list is in, then add those tools to the shared table.
+
+        A hub that is not running leaves the local tools in place. The notice
+        is returned once for this process.
+        """
 
         self._ready.wait()
         with self._lock:
             if self._installed:
-                return
+                return ""
             if self._error is not None:
                 raise self._error
+            if self._down:
+                self._installed = True
+                return self._down
             session.tools = adopt_remote_tools(session.tools, self.capability, self._rows or [])
             self._installed = True
+            return ""
 
 
 class _Door:
@@ -196,7 +209,14 @@ class _Door:
     def _run(self, turn: Loop, question: str, thread: str) -> None:
         try:
             if self.remote is not None:
-                self.remote.install(self.session)
+                note = self.remote.install(self.session)
+                if note:
+                    _write({
+                        "event": "notice",
+                        "thread": thread,
+                        "pid": self.session.pid,
+                        "notice": {"kind": "agent.progress", "text": note},
+                    })
             _run_turn(turn, question, thread)
         except Exception as exc:
             _write({"event": "error", "thread": thread, "error": str(exc)})
