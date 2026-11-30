@@ -18,13 +18,11 @@ Model cards are installed with `model use`; the model has no pid. The model
 sees a function name the chat API accepts. A dot in the capability name
 becomes an underscore, so `tools.read` is sent as `tools_read`. The loop still
 starts tools by capability name. The parameters are the schemas already stored
-in the capability table. A configured tool with no schema fails when this
-process starts. `tools.mcp_tool_manager` names MCPHub. After `ready`, the
-process asks MCPHub for the tools it is serving and installs them before
-`prepare`. The loop then starts that capability like any other tool, and the
-call body is the remote tool name plus the arguments. When MCPHub is down,
-the turn continues, the remote tools are not installed, and the process says
-so once. The process stays ready.
+in the capability table. A configured tool with no schema there is started
+before the model is asked, and the schemas on the start reply are installed.
+A start that offers none says so once and is tried again on the next turn.
+A start that fails ends the turn. The call body of a reported tool is the
+name it reported plus the arguments.
 
 Several tools run together. The kernel numbers each tool thread and keeps the call id in its registers. Each finished tool comes back as one signal, and the loop writes the next `model run` without waiting for the rest. Finished results that are still queued come back before that model run starts. A command error is that tool's result.
 
@@ -36,6 +34,8 @@ One process can hold several turns. Each turn has its own messages, phase, and p
 |---|---|
 | [`__main__.py`](__main__.py) | One capability process. It keeps the stdin door and returns each command result to the turn named by `thread` |
 | [`loop.py`](loop.py) | The turn. It decides whether the next line asks the model or runs a tool |
+| [`reply.py`](reply.py) | One kernel reply, read into a turn, a signal, a page, or a started process |
+| [`memory.py`](memory.py) | Model messages and the memory rows this turn writes |
 | [`../linope.json`](../linope.json) | The start declaration. The command is `python -m capability.agent_loop.linope` |
 
 Processes, resources, and commands are [`kernel/`](../../../kernel/README.md).

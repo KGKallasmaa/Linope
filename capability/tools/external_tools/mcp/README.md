@@ -11,6 +11,6 @@ One tool process in front of a local [MCPHub](https://github.com/samanhappy/mcph
 
 `load` accepts `kind: tool`. An empty name or `list` returns the tools MCPHub is serving. Any other name calls that tool. The capability name stays `tools.mcp_tool_manager`.
 
-`discover_tools()` returns that same list. The agent process calls it once after `ready`, before the first turn. The loop does not send `list`.
+`live_tool_schemas()` asks for that list while this process is becoming ready, and waits at most two seconds. The list goes out on the `ready` line. The loop does not send `list`. If the hub is not running or does not answer in time, the process still becomes ready and the `ready` line says `MCPHub is not running`. The tools are added once the hub is running and this process is started again.
 
-The first servers are `time` and `fetch`. They are registered in the hub, not in this directory. If the hub is not running, `load` says `MCPHub is not running`.
+The first servers are `time` and `fetch`. They are registered in the hub, not in this directory. A call to one tool while the hub is down still fails that call.

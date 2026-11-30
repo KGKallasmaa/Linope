@@ -132,7 +132,7 @@ def test_a_progress_notice_stays_on_the_turn() -> None:
                 "event": "notice",
                 "notice": {
                     "kind": "agent.progress",
-                    "text": "MCPHub is not running at http://127.0.0.1:3000/mcp",
+                    "text": "the tool list is not ready",
                 },
             },
             {"event": "command", "line": "model run -- hello"},
@@ -151,7 +151,7 @@ def test_a_progress_notice_stays_on_the_turn() -> None:
         if event.kind == "capability.notice" and event.data.get("kind") == "agent.progress"
     ]
     assert [event.data.get("text") for event in progress] == [
-        "MCPHub is not running at http://127.0.0.1:3000/mcp"
+        "the tool list is not ready"
     ]
     completed = [event for event in sink.events if event.kind == "turn.completed"]
     assert [event.data.get("result") for event in completed] == ["the file says"]
@@ -166,11 +166,11 @@ def test_a_model_delta_on_the_listen_path_keeps_its_kind() -> None:
     clerk.drive._publish_listen_notice(turn, {"kind": "model.delta", "text": "hello"})
     clerk.drive._publish_listen_notice(
         turn,
-        {"kind": "agent.progress", "text": "MCPHub is not running at http://127.0.0.1:3000/mcp"},
+        {"kind": "agent.progress", "text": "the tool list is not ready"},
     )
     assert [(event.kind, event.data.get("text")) for event in sink.events] == [
         ("model.delta", "hello"),
-        ("capability.notice", "MCPHub is not running at http://127.0.0.1:3000/mcp"),
+        ("capability.notice", "the tool list is not ready"),
     ]
 
 

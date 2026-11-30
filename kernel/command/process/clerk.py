@@ -330,11 +330,38 @@ class KernelRuntime:
                 process.stop()
             raise RuntimeError("process_not_responding")
         return {
-            "processes": [
-                {"pid": int(process.pid), "capability": parsed[0]}
-                for process in batch
-            ]
+            "processes": [_started_row(parsed[0], process) for process in batch]
         }
+
+    def stop_process(self, raw: str) -> dict[str, Any]:
+        """Stop one process in this window and return its leases."""
+
+        try:
+            pid = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise UsageError("usage: linope process stop <pid>") from exc
+        if pid < 1:
+            raise UsageError("usage: linope process stop <pid>")
+        kept: list[tuple[str, Any]] = []
+        chosen: tuple[str, Any] | None = None
+        for name, process in self._items:
+            if chosen is None and int(getattr(process, "pid", 0) or 0) == pid:
+                chosen = (name, process)
+                continue
+            kept.append((name, process))
+        if chosen is None:
+            raise UsageError(f"No process {pid}")
+        name, process = chosen
+        process.stop()
+        self._items = kept
+        self._once.discard(pid)
+        self.emit(
+            "process.closed",
+            {"capability": name},
+            request_id=self.current_request_id(),
+            pid=pid,
+        )
+        return {"stopped": pid}
 
     def _ensure(self, ledger_path: str | None) -> None:
         if self._reconciler is not None:
@@ -364,6 +391,19 @@ class KernelRuntime:
             pid = int(process.pid)
             if pid in self._once and _line_names_pid(text, pid) and process.is_alive:
                 process.stop()
+
+
+def _started_row(name: str, process: Any) -> dict[str, Any]:
+    """Identity of one started process, plus anything it reported on ready."""
+
+    row: dict[str, Any] = {"pid": int(process.pid), "capability": name}
+    schemas = getattr(process, "schemas", None)
+    if isinstance(schemas, list):
+        row["schemas"] = list(schemas)
+    note = getattr(process, "note", "")
+    if isinstance(note, str) and note.strip():
+        row["note"] = note.strip()
+    return row
 
 
 def _as_line(raw: Any) -> tuple[str, str]:

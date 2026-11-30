@@ -12,6 +12,7 @@
 
 ```text
 linope process start <capability> [--change topic=value] [--count count] [--share resource kind] [--with kind=identity] [--once] [--ping]
+linope process stop <pid>
 linope process list
 linope process show <pid> [address]
 linope process trace <pid>
@@ -39,6 +40,8 @@ linope process trace <pid>
 没有可用画像的能力在进程创建之前停止。契约拒绝的 `--share` 种类，包括不是资源的名字，会使启动失败。
 
 没有 `--once` 时，命令一直留到进程退出或运行时关闭。
+
+`process stop <pid>` 关掉这个窗口里的那个进程，归还它的租约，并发出 `process.closed`。它只在活着的窗口里运行。
 
 ### 运行时请求
 

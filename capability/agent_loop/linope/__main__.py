@@ -12,13 +12,11 @@ import queue
 import sys
 import threading
 import time
-from typing import Any, Callable
+from typing import Any
 
-from capability.agent_loop.linope.loop import CommandResult, Loop, adopt_remote_tools
+from capability.agent_loop.linope.loop import CommandResult, Loop
 
 _WRITE = threading.Lock()
-_HUB_CAPABILITY = "tools.mcp_tool_manager"
-Discover = Callable[[], list[dict[str, Any]]]
 
 
 def main() -> None:
@@ -41,76 +39,20 @@ def main() -> None:
     pid = int(activation.get("pid") or 0)
     settings = _settings(activation)
     try:
-        session = Loop(_without_hub(settings), _closed)
+        session = Loop(settings, _closed)
         session.bind(pid, str(activation.get("thread_id") or ""))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         _write({"event": "error", "error": str(exc)})
         return
     _write({"event": "ready", "pid": pid, "threads": True})
-    remote = _RemoteTools(_HUB_CAPABILITY) if _hub_enabled(settings) else None
-    _Door(session, remote).serve()
-
-
-class _RemoteTools:
-    """One list from MCPHub. Turns wait, and the tools are installed once."""
-
-    def __init__(self, capability: str, discover: Discover | None = None) -> None:
-        self.capability = capability
-        self._discover = discover
-        self._ready = threading.Event()
-        self._lock = threading.Lock()
-        self._error: BaseException | None = None
-        self._down = ""
-        self._rows: list[dict[str, Any]] | None = None
-        self._installed = False
-        threading.Thread(target=self._fetch, name="linope-remote-tools", daemon=True).start()
-
-    def _fetch(self) -> None:
-        try:
-            from capability.tools.external_tools.mcp.mcp_tool_manager_plugin import HubDown
-
-            discover = self._discover
-            if discover is None:
-                from capability.tools.external_tools.mcp.mcp_tool_manager_plugin import (
-                    discover_tools,
-                )
-
-                discover = discover_tools
-            self._rows = discover()
-        except HubDown as exc:
-            self._down = str(exc)
-        except Exception as exc:
-            self._error = exc
-        finally:
-            self._ready.set()
-
-    def install(self, session: Loop) -> str:
-        """Block until the list is in, then add those tools to the shared table.
-
-        A hub that is not running leaves the local tools in place. The notice
-        is returned once for this process.
-        """
-
-        self._ready.wait()
-        with self._lock:
-            if self._installed:
-                return ""
-            if self._error is not None:
-                raise self._error
-            if self._down:
-                self._installed = True
-                return self._down
-            session.tools = adopt_remote_tools(session.tools, self.capability, self._rows or [])
-            self._installed = True
-            return ""
+    _Door(session).serve()
 
 
 class _Door:
     """Read stdin on one thread and give each turn the results marked with its thread."""
 
-    def __init__(self, session: Loop, remote: _RemoteTools | None = None) -> None:
+    def __init__(self, session: Loop) -> None:
         self.session = session
-        self.remote = remote
         self.inbox: queue.Queue[str | None] = queue.Queue()
         self.lock = threading.Lock()
         self.turns: dict[str, queue.Queue[CommandResult]] = {}
@@ -208,15 +150,14 @@ class _Door:
 
     def _run(self, turn: Loop, question: str, thread: str) -> None:
         try:
-            if self.remote is not None:
-                note = self.remote.install(self.session)
-                if note:
-                    _write({
-                        "event": "notice",
-                        "thread": thread,
-                        "pid": self.session.pid,
-                        "notice": {"kind": "agent.progress", "text": note},
-                    })
+            note = turn.collect_reported_tools()
+            if note:
+                _write({
+                    "event": "notice",
+                    "thread": thread,
+                    "pid": self.session.pid,
+                    "notice": {"kind": "agent.progress", "text": note},
+                })
             _run_turn(turn, question, thread)
         except Exception as exc:
             _write({"event": "error", "thread": thread, "error": str(exc)})
@@ -321,25 +262,6 @@ def _settings(activation: dict[str, Any]) -> dict[str, Any]:
         return {}
     settings = context.get("settings")
     return settings if isinstance(settings, dict) else {}
-
-
-def _hub_enabled(settings: dict[str, Any]) -> bool:
-    names = settings.get("tools") or []
-    if not isinstance(names, list):
-        return False
-    return _HUB_CAPABILITY in [str(name) for name in names]
-
-
-def _without_hub(settings: dict[str, Any]) -> dict[str, Any]:
-    """The hub name enables MCPHub. It is not a tool the model can call."""
-
-    names = settings.get("tools") or []
-    if not isinstance(names, list):
-        return settings
-    kept = [name for name in names if str(name) != _HUB_CAPABILITY]
-    if len(kept) == len(names):
-        return settings
-    return {**settings, "tools": kept}
 
 
 def _write(payload: dict[str, Any]) -> None:

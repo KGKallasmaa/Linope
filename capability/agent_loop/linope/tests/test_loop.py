@@ -474,17 +474,89 @@ def test_two_tools_that_share_a_call_name_fail() -> None:
         Loop(_settings(["tools.a.b", "tools.a_b"]), lambda _line: CommandResult(), catalog=catalog, identity="")
 
 
-def test_a_configured_tool_without_a_schema_fails() -> None:
-    with pytest.raises(ValueError, match="tools.other"):
-        Loop(
-            _settings(["tools.other"]),
-            lambda _line: CommandResult(),
-            catalog={"tools.other": {}},
-            identity="",
-        )
+def test_a_tool_without_a_schema_is_read_when_it_starts() -> None:
+    lines: list[str] = []
+
+    def submit(line: str) -> CommandResult:
+        lines.append(line)
+        if line == "process start tools.other":
+            return CommandResult(result={"processes": [{
+                "pid": 9,
+                "capability": "tools.other",
+                "schemas": [{"name": "other", "description": "Other", "parameters": {"type": "object"}}],
+            }]})
+        raise AssertionError(line)
+
+    loop = Loop(_settings(["tools.other"]), submit, catalog={"tools.other": {}}, identity="")
+    assert loop.tools == ()
+    assert loop.collect_reported_tools() == ""
+    assert [(tool.capability, tool.name, tool.remote_name) for tool in loop.tools] == [
+        ("tools.other", "other", "other")
+    ]
+    assert loop.collect_reported_tools() == ""
+    assert lines == ["process start tools.other"]
 
 
-def _hub_rows() -> list[dict]:
+def test_an_empty_start_is_said_once_and_tried_again() -> None:
+    lines: list[str] = []
+    starts = {"n": 0}
+
+    def submit(line: str) -> CommandResult:
+        lines.append(line)
+        if line == "process stop 9":
+            return CommandResult(result={"stopped": 9})
+        if line == "process start tools.other":
+            starts["n"] += 1
+            if starts["n"] == 1:
+                return CommandResult(result={"processes": [{
+                    "pid": 9,
+                    "capability": "tools.other",
+                    "note": "not ready",
+                }]})
+            return CommandResult(result={"processes": [{
+                "pid": 10,
+                "capability": "tools.other",
+                "schemas": [{"name": "other", "description": "", "parameters": {}}],
+            }]})
+        raise AssertionError(line)
+
+    loop = Loop(_settings(["tools.other"]), submit, catalog={"tools.other": {}}, identity="")
+    assert loop.collect_reported_tools() == "not ready"
+    assert loop.collect_reported_tools() == ""
+    assert [tool.name for tool in loop.tools] == ["other"]
+    assert lines == ["process start tools.other", "process stop 9", "process start tools.other"]
+
+
+def test_a_start_that_offers_nothing_is_said_once() -> None:
+    lines: list[str] = []
+
+    def submit(line: str) -> CommandResult:
+        lines.append(line)
+        if line.startswith("process stop "):
+            return CommandResult(result={"stopped": 9})
+        if line == "process start tools.other":
+            return CommandResult(result={"processes": [{"pid": 9, "capability": "tools.other"}]})
+        raise AssertionError(line)
+
+    loop = Loop(_settings(["tools.other"]), submit, catalog={"tools.other": {}}, identity="")
+    assert loop.collect_reported_tools() == "tools.other offered no tools"
+    assert loop.collect_reported_tools() == ""
+    assert loop.tools == ()
+    assert lines == ["process start tools.other", "process stop 9", "process start tools.other"]
+
+
+def test_a_start_that_fails_fails_the_turn() -> None:
+    def submit(line: str) -> CommandResult:
+        if line == "process start tools.other":
+            return CommandResult(error="Unknown capability instance 'tools.other'")
+        raise AssertionError(line)
+
+    loop = Loop(_settings(["tools.other"]), submit, catalog={"tools.other": {}}, identity="")
+    with pytest.raises(RuntimeError, match="Unknown capability"):
+        loop.collect_reported_tools()
+
+
+def _reported_rows() -> list[dict]:
     return [{
         "name": "time-get_current_time",
         "description": "Current time",
@@ -503,55 +575,18 @@ def _hub_rows() -> list[dict]:
     }]
 
 
-def test_the_hub_name_is_not_handed_to_the_loop() -> None:
-    from capability.agent_loop.linope.__main__ import _without_hub
-
-    settings = _without_hub(_settings(["tools.read", "tools.mcp_tool_manager"]))
-    loop = Loop(settings, lambda _line: CommandResult(), catalog=_catalog(), identity="")
-    assert [tool.capability for tool in loop.tools] == ["tools.read"]
-
-
-def test_mcp_tools_stay_local_when_the_hub_is_down() -> None:
-    from capability.agent_loop.linope.__main__ import _RemoteTools
-    from capability.tools.external_tools.mcp.mcp_tool_manager_plugin import HubDown
-
-    calls = {"n": 0}
-
-    def discover() -> list[dict]:
-        calls["n"] += 1
-        raise HubDown("MCPHub is not running at http://127.0.0.1:3000/mcp")
-
-    loop = Loop(_settings(["tools.read"]), lambda _line: CommandResult(), catalog=_catalog(), identity="")
-    remote = _RemoteTools("tools.mcp_tool_manager", discover)
-    assert remote.install(loop) == "MCPHub is not running at http://127.0.0.1:3000/mcp"
-    assert remote.install(loop) == ""
-    assert calls["n"] == 1
-    assert [tool.capability for tool in loop.tools] == ["tools.read"]
-
-
-def test_a_broken_hub_list_still_fails_the_install() -> None:
-    from capability.agent_loop.linope.__main__ import _RemoteTools
-
-    def discover() -> list[dict]:
-        raise RuntimeError("MCPHub returned no tools")
-
-    loop = Loop(_settings(["tools.read"]), lambda _line: CommandResult(), catalog=_catalog(), identity="")
-    remote = _RemoteTools("tools.mcp_tool_manager", discover)
-    with pytest.raises(RuntimeError, match="MCPHub returned no tools"):
-        remote.install(loop)
-    assert [tool.capability for tool in loop.tools] == ["tools.read"]
-
-
-def test_a_hub_tool_is_called_with_its_name() -> None:
-    from capability.agent_loop.linope.__main__ import _RemoteTools
-
+def test_a_reported_tool_is_called_with_its_name() -> None:
     lines: list[str] = []
     asked = {"n": 0}
 
     def submit(line: str) -> CommandResult:
         lines.append(line)
-        if line == "process start tools.mcp_tool_manager":
-            return CommandResult(result={"processes": [{"pid": 12, "capability": "tools.mcp_tool_manager"}]})
+        if line == "process start tools.remote_source":
+            return CommandResult(result={"processes": [{
+                "pid": 12,
+                "capability": "tools.remote_source",
+                "schemas": _reported_rows(),
+            }]})
         if line == "model use model.openai_chat_model":
             return CommandResult(result={"configured": True})
         if line.startswith("model run -- "):
@@ -563,21 +598,24 @@ def test_a_hub_tool_is_called_with_its_name() -> None:
             return CommandResult(result="现在是 UTC 零点。")
         if line == 'load tool 12 -- {"name": "time-get_current_time", "arguments": {"timezone": "UTC"}}':
             return CommandResult(result="2026-11-20T00:00:00Z")
+        if line.startswith("show "):
+            return CommandResult(result={})
         raise AssertionError(line)
 
-    loop = Loop(_settings([]), submit, catalog={}, identity="")
-    remote = _RemoteTools("tools.mcp_tool_manager", _hub_rows)
-    remote.install(loop)
-    remote.install(loop)
+    loop = Loop(
+        {"model": "model.openai_chat_model", "tools": ["tools.remote_source"]},
+        submit,
+        catalog={"tools.remote_source": {}},
+        identity="",
+    )
+    assert loop.collect_reported_tools() == ""
     answer = _drive(loop, "现在几点？")
 
     assert answer == "现在是 UTC 零点。"
-    assert lines[0] == "model use model.openai_chat_model"
-    body = json.loads(lines[1].split(" -- ", 1)[1])
+    assert lines[0] == "process start tools.remote_source"
+    body = json.loads(lines[2].split(" -- ", 1)[1])
     assert [tool["name"] for tool in body["tools"]] == ["time-get_current_time", "fetch-fetch"]
-    assert '"name": "list"' not in "\n".join(lines)
-    assert lines.count("process start tools.mcp_tool_manager") == 1
-    assert lines.index("process start tools.mcp_tool_manager") > 1
+    assert lines.count("process start tools.remote_source") == 1
 
 
 def test_a_turn_returns_the_tool_rows_it_produced() -> None:

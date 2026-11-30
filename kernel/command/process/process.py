@@ -18,6 +18,7 @@ from kernel.command.process.start import START_USAGE, run as start_capability
 USAGE = (
     "usage: linope process start <capability> [--change topic=value] [--count count] "
     "[--share resource kind] [--with kind=identity] [--once] [--ping]\n"
+    "      linope process stop <pid>\n"
     "      linope process list\n"
     "      linope process show <pid> [address]\n"
     "      linope process trace <pid>"
@@ -54,6 +55,8 @@ def _in_runtime(runtime: object, argv: list[str]) -> Any:
     """Run the process command against an explicit kernel runtime."""
     if argv[0] == "start":
         return runtime.launch(argv[1:])
+    if argv[0] == "stop" and len(argv) == 2:
+        return runtime.stop_process(argv[1])
     if argv[0] == "list" and len(argv) == 1:
         return _print_list(runtime)
     if argv[0] == "show" and len(argv) >= 2:

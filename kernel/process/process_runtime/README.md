@@ -14,6 +14,8 @@ The shape a plugin must have, named `CapabilityAdapter`. `initialize` runs after
 
 `open_adapter` first switches to the working directory chosen for this start and checks that the named environment variables exist. In code that step is `apply()` on the `KernelEnvironment` in [`kernel/environment`](../../environment/README.md). It then loads the modules named by the activation. When a module has `create_adapter`, that builds the adapter and `initialize` is called. When none does, the working directory is already in place and the result is no adapter. A failure during open closes the adapter that was created, then raises.
 
+`serve_stdio` asks the adapter to `describe` itself before writing `ready`. `schemas` and `note` from that description are copied onto the line. A description that fails is left off, and the process still becomes ready.
+
 `close_adapter` calls `shutdown`. Closing again is safe.
 
 `serve_capability` opens and closes in the same call, then calls `on_exit` with the pid. That is one run that leaves when it finishes.

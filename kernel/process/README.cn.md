@@ -29,7 +29,7 @@
 
 ## 模型可以使用哪些工具
 
-[`capability/tools`](../../capability/tools/README.cn.md) 下的文件夹只决定文件放在哪里。这一页提供哪些命令，由 [`capability/agent_loop`](../../capability/agent_loop/linope/loop.py) 决定。内核不按工具名挑选，也不按工具名改成只读。
+[`capability/tools`](../../capability/tools/README.cn.md) 下的文件夹只决定文件放在哪里。这一页提供哪些命令，由 [`capability/agent_loop`](../../capability/agent_loop/linope/loop.py) 决定。内核不按工具名挑选，也不按工具名改成只读。程序可以在 `ready` 行上带 `schemas` 和 `note`。这两个值原样抄到 `process start` 的回复里，这里不解释它们。
 
 沙盒模式和访问范围在 [`capability/sandbox`](../../capability/sandbox/README.cn.md)。工具画像声明模式，运行时由 sandbox policy 解析 `scope` 和 roots；`cwd` 只是启动提示。`reconcile.py` 把策略随 activation 传给房间。[`kernel/environment`](../environment/README.cn.md) 执行策略返回的路径和模式：只读房间拒绝写文件，受约束的模式按策略包装外部命令。
 

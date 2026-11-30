@@ -75,6 +75,29 @@ def test_a_non_tool_keeps_settings_and_only_its_own_resource_parameters() -> Non
     assert seen[1] == ("network", {"model": "demo-model", "channel": "ledger"})
 
 
+def test_describe_returns_the_list_the_plugin_reports() -> None:
+    adapter = ProcessAdapter([
+        types.SimpleNamespace(live_tool_schemas=lambda: [{"name": "other"}]),
+    ])
+
+    assert adapter.describe() == {"schemas": [{"name": "other"}]}
+
+
+def test_describe_turns_a_failure_into_a_note() -> None:
+    def live_tool_schemas():
+        raise RuntimeError("not ready")
+
+    adapter = ProcessAdapter([types.SimpleNamespace(live_tool_schemas=live_tool_schemas)])
+
+    assert adapter.describe() == {"schemas": [], "note": "not ready"}
+
+
+def test_describe_is_empty_when_the_plugin_has_no_list() -> None:
+    adapter = ProcessAdapter([types.SimpleNamespace(load=lambda *_args, **_kwargs: None)])
+
+    assert adapter.describe() == {}
+
+
 def test_real_file_and_shell_plugins_accept_a_host_scoped_sandbox_grant() -> None:
     context = _context(tool_params={})
     cases = (

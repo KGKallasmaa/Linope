@@ -13,7 +13,7 @@
 | 工具还没起来 | `process start <工具>` |
 | 执行工具 | `load tool <进程号> -- <JSON>` |
 
-工具的 `process start` 和 `load tool` 用的是 `CommandOffer` 的指针。模型卡片由 `model use` 安装，不是进程。模型看到的是聊天接口接受的函数名。能力名里的点换成下划线，所以 `tools.read` 以 `tools_read` 传出去。循环仍按能力名启动工具进程。参数来自能力表里已经写好的 schema。配置里点了名、表里却没有 schema 的工具，会在这个进程启动时失败。`tools.mcp_tool_manager` 表示启用 MCPHub。进程写出 `ready` 之后向 MCPHub 要正在提供的工具，并在 `prepare` 之前装进工具表。循环随后像启动别的工具一样启动这个能力，调用体是远程工具名加上参数。MCPHub 没开时，这一轮继续，远程工具不装入，并提示一次。进程保持就绪。
+工具的 `process start` 和 `load tool` 用的是 `CommandOffer` 的指针。模型卡片由 `model use` 安装，不是进程。模型看到的是聊天接口接受的函数名。能力名里的点换成下划线，所以 `tools.read` 以 `tools_read` 传出去。循环仍按能力名启动工具进程。参数来自能力表里已经写好的 schema。配置里点了名、表里却没有 schema 的工具，会在问模型之前启动，启动回复里的 schema 装进工具表。启动后一个工具都没有，提示一次，下一轮再试。启动失败则这一轮结束。这种工具的调用体是它报上来的名字加上参数。
 
 多个工具一起跑。内核给每个工具分配线程号，调用 id 记在寄存器里。内核每完成一份，就写回这一份信号。循环按这份信号写下一行 `model run`，不等其余的份。其余已经完成的份排在内核里，这一轮下次问模型时先交回来。命令出错时，错误文本当作这份结果。
 
@@ -25,6 +25,8 @@
 |---|---|
 | [`__main__.py`](__main__.py) | 一个能力进程。它守着 stdin，并按 thread 把命令结果送回对应的一轮 |
 | [`loop.py`](loop.py) | 这一轮。它决定下一行是问模型还是执行工具 |
+| [`reply.py`](reply.py) | 一次内核回复，读成回合、信号、页面或刚启动的进程 |
+| [`memory.py`](memory.py) | 模型消息，以及这一轮写进记忆的行 |
 | [`../linope.json`](../linope.json) | 启动声明。命令是 `python -m capability.agent_loop.linope` |
 
 进程、资源和命令在 [`kernel/`](../../../kernel/README.cn.md)。

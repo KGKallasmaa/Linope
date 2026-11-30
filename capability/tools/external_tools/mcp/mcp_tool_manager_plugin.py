@@ -21,6 +21,8 @@ PLUGIN_NAME = "mcp_tool_manager"
 PLUGIN_VERSION = "1.0"
 _DEFAULT_URL = "http://127.0.0.1:3000/mcp"
 _HUB_FILE = Path(__file__).resolve().with_name("hub.json")
+_CALL_TIMEOUT = httpx.Timeout(30, read=300)
+_LIST_TIMEOUT = httpx.Timeout(2.0)
 
 
 class HubDown(RuntimeError):
@@ -56,10 +58,17 @@ def capability_profile(capability_id, changes):
     )
 
 
-def discover_tools() -> list[dict[str, Any]]:
-    """The tools MCPHub is serving. Same list as ``load`` with name ``list``."""
+def live_tool_schemas() -> list[dict[str, Any]]:
+    """The tools MCPHub is serving, asked once while this process becomes ready."""
 
-    payload = _listed(load("tool", {"name": "list"}))
+    try:
+        raw = asyncio.run(_load("tool", {"name": "list"}, timeout=_LIST_TIMEOUT))
+    except HubDown as exc:
+        raise RuntimeError(f"{exc}. Its tools are added once it is running.") from exc
+    return _rows(_listed(raw))
+
+
+def _rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
     tools = payload.get("tools")
     if not isinstance(tools, list) or not tools:
         raise RuntimeError("MCPHub returned no tools")
@@ -95,12 +104,12 @@ def hub_url() -> str:
     return url or _DEFAULT_URL
 
 
-async def _load(kind, body) -> str:
+async def _load(kind, body, timeout: httpx.Timeout | None = None) -> str:
     name, arguments = _tool_call(kind, body)
     url = hub_url()
     try:
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(30, read=300),
+            timeout=timeout or _CALL_TIMEOUT,
             follow_redirects=True,
             trust_env=False,
         ) as client:
