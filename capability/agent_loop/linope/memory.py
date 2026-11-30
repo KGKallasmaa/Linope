@@ -115,7 +115,7 @@ def messages_from_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             messages.append({"role": "user", "content": content})
             continue
         call_id = str(restored.get("tool_call_id") or "")
-        if call_id and _holds_call(messages, call_id):
+        if call_id and holds_call(messages, call_id):
             messages.append(restored)
             continue
         name = str(restored.get("name") or "")
@@ -155,12 +155,19 @@ def _from_tool_row(content: str) -> dict[str, Any] | None:
     return message
 
 
-def _holds_call(messages: list[dict[str, Any]], call_id: str) -> bool:
-    """Whether the latest assistant message still holds this tool call."""
+def holds_call(messages: list[dict[str, Any]], call_id: str) -> bool:
+    """Whether a tool result for this call can be the next message.
+
+    The chat API wants tool results directly after the assistant message that
+    made the calls. Only other tool results may sit in between.
+    """
 
     for message in reversed(messages):
-        if message.get("role") != "assistant":
+        role = message.get("role")
+        if role == "tool":
             continue
+        if role != "assistant":
+            return False
         content = message.get("content")
         if not isinstance(content, list):
             return False

@@ -353,6 +353,127 @@ def test_a_queued_signal_lands_before_the_model_is_asked_again() -> None:
     assert loop.land(CommandResult(result="目录里有这些。")) == "目录里有这些。"
 
 
+def _assert_results_follow_their_calls(messages: list[dict]) -> None:
+    """What the chat API checks: tool results sit directly after the calls they answer."""
+
+    waiting: set[str] = set()
+    for message in messages:
+        if message["role"] == "tool":
+            assert message["tool_call_id"] in waiting, message
+            waiting.discard(message["tool_call_id"])
+            continue
+        assert not waiting, f"{sorted(waiting)} had no result before {message}"
+        content = message.get("content")
+        if message["role"] == "assistant" and isinstance(content, list):
+            waiting = {block["id"] for block in content if block.get("type") == "tool-call"}
+    assert not waiting, f"{sorted(waiting)} had no result"
+
+
+def test_a_late_result_does_not_split_the_next_calls_from_their_results() -> None:
+    catalog = _catalog()
+    catalog["tools.weather"] = {
+        "schemas": [{
+            "name": "weather",
+            "description": "Weather.",
+            "parameters": {"type": "object", "properties": {"day": {"type": "string"}}},
+        }],
+    }
+
+    def submit(line: str) -> CommandResult:
+        if line.startswith("show "):
+            return CommandResult(result="{}")
+        raise AssertionError(line)
+
+    def calls(first: str, second: str) -> CommandResult:
+        return CommandResult(result={
+            "type": "model_turn",
+            "blocks": [
+                {"type": "tool-call", "id": first, "name": "tools.read", "arguments": {"file_path": "note.txt"}},
+                {"type": "tool-call", "id": second, "name": "tools.weather", "arguments": {"day": "today"}},
+            ],
+        })
+
+    loop = Loop(
+        {"model": "model.openai_chat_model", "tools": ["tools.read", "tools.weather"]},
+        submit,
+        catalog=catalog,
+        identity="",
+    )
+    loop.bind(41, "41")
+    loop._model_ready = True
+    loop._pids["tools.read"] = 8
+    loop._pids["tools.weather"] = 9
+    loop.prepare("读一下 note.txt，再查一下今天的天气。")
+    assert loop.land(calls("call-1", "call-2")) is None
+    loop.step()
+    loop.land_signal([{"call_id": "call-2", "result": "sunny", "error": ""}])
+    assert loop.step()["pc"] == "ask_model"
+    assert loop.land(calls("call-3", "call-4")) is None
+    loop.step()
+    loop.land_signal([{"call_id": "call-1", "result": "note", "error": ""}])
+    assert loop.step()["pc"] == "ask_model"
+    assert loop.land(CommandResult(result={
+        "type": "signals",
+        "items": [{"call_id": "call-3", "result": "note again", "error": ""}],
+    })) is None
+
+    messages = json.loads(loop.step()["line"].split(" -- ", 1)[1])["messages"]
+
+    _assert_results_follow_their_calls(messages)
+    assert messages[-2:] == [
+        {"role": "user", "content": "tools.read finished:\nnote"},
+        {"role": "user", "content": "tools.read finished:\nnote again"},
+    ]
+    assert {"role": "tool", "name": "tools.weather", "tool_call_id": "call-2", "content": "sunny"} in messages
+    sent = json.dumps(messages, ensure_ascii=False)
+    assert "call-1" not in sent
+    assert "call-3" not in sent
+    assert "call-4" not in sent
+
+
+def test_saved_rows_keep_tool_results_beside_their_calls() -> None:
+    from capability.agent_loop.linope import memory
+
+    def model_row(*ids: str) -> dict:
+        return {"kind": "model", "content": json.dumps({
+            "type": "model_turn",
+            "blocks": [
+                {"type": "tool-call", "id": call_id, "name": "tools.read", "arguments": {}}
+                for call_id in ids
+            ],
+            "finish_reason": "stop",
+        })}
+
+    def tool_row(call_id: str, output: str) -> dict:
+        return {"kind": "tool", "content": json.dumps({
+            "type": "tool-result",
+            "request_id": call_id,
+            "name": "tools.read",
+            "output": output,
+        })}
+
+    messages = memory.messages_from_rows([
+        {"kind": "user", "content": "read both"},
+        model_row("call-1", "call-2"),
+        tool_row("call-2", "two"),
+        model_row("call-3", "call-4"),
+        tool_row("call-1", "one"),
+        tool_row("call-3", "three"),
+        tool_row("call-4", "four"),
+        {"kind": "model", "content": "done"},
+    ])
+
+    assert [message["role"] for message in messages] == [
+        "user", "assistant", "tool", "assistant", "user", "user", "user", "assistant",
+    ]
+    assert messages[2]["tool_call_id"] == "call-2"
+    assert [message["content"] for message in messages[4:7]] == [
+        "tools.read finished:\none",
+        "tools.read finished:\nthree",
+        "tools.read finished:\nfour",
+    ]
+
+
 def test_the_next_model_line_keeps_the_reasoning() -> None:
     def submit(line: str) -> CommandResult:
         if line.startswith("show "):

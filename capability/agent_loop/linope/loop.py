@@ -400,19 +400,7 @@ class Loop:
     def _pair_as_tool(self, call_id: str) -> bool:
         """A tool result can follow the assistant message that still holds this call."""
 
-        for message in reversed(self.messages):
-            if message.get("role") != "assistant":
-                continue
-            content = message.get("content")
-            if not isinstance(content, list):
-                return False
-            return any(
-                isinstance(block, dict)
-                and block.get("type") == "tool-call"
-                and str(block.get("id") or "") == call_id
-                for block in content
-            )
-        return False
+        return memory.holds_call(self.messages, call_id)
 
     def _history(self) -> list[dict[str, Any]]:
         """Finished memory rows. Trailing user lines are turns that have not ended."""
