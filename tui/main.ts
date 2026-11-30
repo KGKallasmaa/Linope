@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs'
 import readline from 'node:readline'
 
+import { attachCommand, attachmentCount } from './attach.js'
 import { copyText, readText } from './clipboard.js'
 import {
   backspace,
@@ -82,6 +84,7 @@ const screenState = () => ({
   rows: termRows(),
   scrollY: view.scrollY,
   follow: view.follow,
+  files: attachmentCount(editor.input),
   notice,
   runningTurns: uiState.activeTurns.size,
   status: uiState.status,
@@ -198,9 +201,6 @@ const stick = () => {
 
 const submit = (line: string) => {
   const text = line.trim()
-  if (text) {
-    editor = recordSubmission(editor, text)
-  }
 
   if (!text) {
     draw()
@@ -209,6 +209,7 @@ const submit = (line: string) => {
   }
 
   if (text === '/quit') {
+    editor = recordSubmission(editor, text)
     link?.send('exit')
     shutdown(0)
 
@@ -216,6 +217,7 @@ const submit = (line: string) => {
   }
 
   if (text === '/clear') {
+    editor = recordSubmission(editor, text)
     uiState.turns.length = 0
     stick()
     draw()
@@ -224,6 +226,7 @@ const submit = (line: string) => {
   }
 
   if (text === '/help') {
+    editor = recordSubmission(editor, text)
     uiState.turns.push({ role: 'system', text: helpText })
     stick()
     draw()
@@ -231,10 +234,20 @@ const submit = (line: string) => {
     return
   }
 
-  uiState.turns.push({ role: 'user', text })
+  const attached = attachCommand(text, process.cwd(), existsSync)
+
+  if (!attached.ok) {
+    showNotice(attached.message)
+    draw()
+
+    return
+  }
+
+  editor = recordSubmission(editor, text)
+  uiState.turns.push({ role: 'user', text: attached.command })
   stick()
   draw()
-  link?.send(text)
+  link?.send(attached.command)
 }
 
 const edit = (key: Key) => {
