@@ -52,7 +52,7 @@ def main() -> None:
 
 
 class _RemoteTools:
-    """One list from MCPHub. Turns wait once. A failed list is skipped."""
+    """One list from MCPHub. Turns wait once. A failed list is skipped and reported once."""
 
     def __init__(self, capability: str, discover: Discover | None = None) -> None:
         self.capability = capability
@@ -60,6 +60,7 @@ class _RemoteTools:
         self._ready = threading.Event()
         self._lock = threading.Lock()
         self._error: BaseException | None = None
+        self._notice = ""
         self._rows: list[dict[str, Any]] | None = None
         self._installed = False
         threading.Thread(target=self._fetch, name="linope-remote-tools", daemon=True).start()
@@ -76,6 +77,7 @@ class _RemoteTools:
             self._rows = discover()
         except Exception as exc:
             self._error = exc
+            self._notice = str(exc).strip() or type(exc).__name__
         finally:
             self._ready.set()
 
@@ -91,6 +93,15 @@ class _RemoteTools:
                 return
             session.tools = adopt_remote_tools(session.tools, self.capability, self._rows or [])
             self._installed = True
+
+    def take_error(self) -> str:
+        """The list failure, once. A later turn stays quiet."""
+
+        self._ready.wait()
+        with self._lock:
+            text = self._notice
+            self._notice = ""
+            return text
 
 
 class _Door:
@@ -198,12 +209,28 @@ class _Door:
         try:
             if self.remote is not None:
                 self.remote.install(self.session)
+                _report_hub(self.remote, thread, self.session.pid)
             _run_turn(turn, question, thread)
         except Exception as exc:
             _write({"event": "error", "thread": thread, "error": str(exc)})
         finally:
             with self.lock:
                 self.turns.pop(thread, None)
+
+
+def _report_hub(remote: _RemoteTools, thread: str, pid: int) -> None:
+    """Show one list failure. The turn still asks the model."""
+
+    text = remote.take_error()
+    if not text:
+        return
+    _write({
+        "event": "notice",
+        "thread": thread,
+        "turn_id": thread,
+        "pid": pid,
+        "notice": {"kind": "agent.error", "text": text},
+    })
 
 
 def _run_turn(session: Loop, question: str, thread: str) -> None:

@@ -474,6 +474,9 @@ export function reduceKernelEvent(state: UiState, event: KernelEvent): UiState {
     case "diagnostic":
       appendErrorTo(routeText(next, event), textOf(event.data.message) || "Invalid kernel event");
       return next;
+    case "agent.error":
+      appendErrorTo(routeText(next, event), textOf(event.data.text));
+      return next;
     case "capability.notice":
       if (event.data.kind === "agent.progress") {
         appendSystemTo(routeText(next, event), textOf(event.data.text));

@@ -285,4 +285,32 @@ if (bubble.join("|") !== "你好|你好！有什么我可以帮你的吗？") {
   throw new Error(`the answer receipt stayed wrapped: ${bubble.join("|")}`);
 }
 
+let hubDown = reduceKernelEvent(
+  initialUiState(),
+  event("turn.started", {}, { pid: 30, turn_id: "turn-hub" }),
+);
+const hubStatus = hubDown.status;
+hubDown = reduceKernelEvent(
+  hubDown,
+  event(
+    "agent.error",
+    { kind: "agent.error", text: "MCPHub is not running" },
+    { pid: 30, turn_id: "turn-hub" },
+  ),
+);
+if (hubDown.status !== hubStatus) throw new Error("a hub notice ended the conversation");
+if (!hubDown.activeTurns.has("turn-hub")) throw new Error("a hub notice dropped the open turn");
+const hubLines = hostedMessages(hubDown, "agent_loop", "30");
+if (hubLines.length !== 1 || hubLines[0]?.role !== "error" || hubLines[0]?.text !== "MCPHub is not running") {
+  throw new Error(`the hub failure was not shown: ${hubLines.map((item) => item.text).join("|")}`);
+}
+hubDown = reduceKernelEvent(
+  hubDown,
+  event("turn.completed", { result: "你好，我们聊吧。" }, { pid: 30, turn_id: "turn-hub" }),
+);
+const afterHub = hostedMessages(hubDown, "agent_loop", "30").map((item) => `${item.role}:${item.text}`);
+if (afterHub.join("|") !== "error:MCPHub is not running|assistant:你好，我们聊吧。") {
+  throw new Error(`the turn stopped after the hub failure: ${afterHub.join("|")}`);
+}
+
 console.log("task routing checks passed");
