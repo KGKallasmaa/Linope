@@ -111,6 +111,15 @@ projected = reduceKernelEvent(projected, {
   version: 1
 })
 projected = reduceKernelEvent(projected, {
+  data: { kind: 'agent.error', text: 'MCPHub is not running' },
+  kind: 'agent.error',
+  seq: 4,
+  turn_id: 'turn-1',
+  version: 1
+})
+assert.equal(projected.status, 'running')
+assert.equal(projected.activeTurns.has('turn-1'), true)
+projected = reduceKernelEvent(projected, {
   data: { result: { type: 'model_turn', blocks: [{ type: 'text', text: '你好' }] } },
   kind: 'turn.completed',
   seq: 5,
@@ -119,7 +128,8 @@ projected = reduceKernelEvent(projected, {
 })
 assert.deepEqual(projected.turns, [
   { role: 'system', text: 'tools.bash started (pid 50040)' },
-  { role: 'assistant', text: '你好' }
+  { role: 'assistant', text: '你好' },
+  { role: 'error', text: 'MCPHub is not running' }
 ])
 
 projected = reduceKernelEvent(projected, {

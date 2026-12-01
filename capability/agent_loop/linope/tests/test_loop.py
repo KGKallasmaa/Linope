@@ -537,8 +537,62 @@ def test_mcp_tools_fail_when_the_hub_is_down() -> None:
     remote.install(loop)
     assert calls["n"] == 1
     assert loop.tools == ()
+    assert remote.take_error() == "MCPHub is not running at http://127.0.0.1:3000/mcp"
+    assert remote.take_error() == ""
     assert _drive(loop, "你好，请你和我聊聊天吧") == "你好，我们聊吧。"
     assert not any(line.startswith("process start ") for line in lines)
+
+
+def test_a_down_hub_is_reported_once_and_the_turn_continues(monkeypatch) -> None:
+    import queue
+
+    import capability.agent_loop.linope.__main__ as door
+
+    written: list[dict] = []
+    monkeypatch.setattr(door, "_write", lambda payload: written.append(payload))
+
+    def discover() -> list[dict]:
+        raise RuntimeError("MCPHub is not running at http://127.0.0.1:3000/mcp")
+
+    box: queue.Queue[CommandResult] = queue.Queue()
+
+    def submit(line: str) -> CommandResult:
+        if line.startswith("show ") or line.startswith("model use "):
+            return CommandResult(result={})
+        raise AssertionError(line)
+
+    submit.box = box
+    loop = Loop(_settings([]), submit, catalog={}, identity="")
+    loop.bind(4, "4")
+    remote = door._RemoteTools("tools.mcp_tool_manager", discover)
+    session = door._Door(loop, remote)
+    box.put(CommandResult(result="你好，我们聊吧。"))
+    session._run(loop, "你好，请你和我聊聊天吧", "4")
+    box.put(CommandResult(result="继续聊。"))
+    session._run(loop, "再聊一句", "4")
+
+    notices = [item for item in written if item.get("event") == "notice"]
+    assert notices == [{
+        "event": "notice",
+        "thread": "4",
+        "turn_id": "4",
+        "pid": 4,
+        "notice": {
+            "kind": "agent.error",
+            "text": "MCPHub is not running at http://127.0.0.1:3000/mcp",
+        },
+    }]
+    assert not any(item.get("event") == "error" for item in written)
+    runs = [
+        json.loads(str(item["line"]).split(" -- ", 1)[1])
+        for item in written
+        if item.get("event") == "command" and str(item.get("line") or "").startswith("model run -- ")
+    ]
+    assert [run["tools"] for run in runs] == [[], []]
+    assert [item.get("result") for item in written if item.get("event") == "result"] == [
+        "你好，我们聊吧。",
+        "继续聊。",
+    ]
 
 
 def test_a_hub_tool_is_called_with_its_name() -> None:
