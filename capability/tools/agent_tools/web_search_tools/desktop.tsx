@@ -21,6 +21,7 @@ const providers = [
   { id: "tools.tavily", name: "Tavily" },
   { id: "tools.firecrawl", name: "Firecrawl" },
   { id: "tools.parallel", name: "Parallel" },
+  { id: "tools.keenable", name: "Keenable" },
   { id: "tools.searxng", name: "SearXNG" },
 ];
 

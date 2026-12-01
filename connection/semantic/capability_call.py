@@ -31,6 +31,7 @@ ALLOWED_CAPABILITIES = frozenset(
         "tools.tavily",
         "tools.firecrawl",
         "tools.parallel",
+        "tools.keenable",
         "tools.searxng",
         "tools.mcp_tool_manager",
         "sandbox.sandbox",

@@ -12,6 +12,7 @@
 | `tavily_plugin.py` | `tavily` | Tavily |
 | `firecrawl_plugin.py` | `firecrawl` | Firecrawl |
 | `parallel_plugin.py` | `parallel` | Parallel |
+| `keenable_plugin.py` | `keenable` | Keenable |
 | `searxng_plugin.py` | `searxng` | 一个 SearXNG 实例 |
 
 ## 模型体验

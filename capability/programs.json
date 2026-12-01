@@ -710,6 +710,62 @@
     "secret_names": [],
     "settings": {}
   },
+  "tools.keenable": {
+    "argv": [
+      "python",
+      "-m",
+      "capability.program",
+      "capability/tools/agent_tools/web_search_tools/keenable_plugin.py"
+    ],
+    "changes": [],
+    "entrypoint": "load",
+    "module_paths": [
+      "capability/tools/agent_tools/web_search_tools/keenable_plugin.py"
+    ],
+    "resources": [
+      {
+        "call_params": {},
+        "identity": {
+          "id": "tools.keenable"
+        },
+        "kind": "tool"
+      },
+      {
+        "call_params": {},
+        "identity": {
+          "channel": "ledger"
+        },
+        "kind": "network"
+      }
+    ],
+    "schemas": [
+      {
+        "description": "Search the web with Keenable. Returns titles, URLs, and descriptions.",
+        "name": "keenable",
+        "parameters": {
+          "properties": {
+            "limit": {
+              "default": 5,
+              "description": "Maximum number of results. Defaults to 5.",
+              "maximum": 10,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "query": {
+              "description": "The search query.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        }
+      }
+    ],
+    "secret_names": [],
+    "settings": {}
+  },
   "tools.list_dir": {
     "argv": [
       "python",

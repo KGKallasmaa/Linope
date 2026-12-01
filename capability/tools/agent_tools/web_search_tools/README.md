@@ -12,6 +12,7 @@ One plugin per search provider. `load` accepts kind `tool` and a mapping with `q
 | `tavily_plugin.py` | `tavily` | Tavily |
 | `firecrawl_plugin.py` | `firecrawl` | Firecrawl |
 | `parallel_plugin.py` | `parallel` | Parallel |
+| `keenable_plugin.py` | `keenable` | Keenable |
 | `searxng_plugin.py` | `searxng` | A SearXNG instance |
 
 ## Model Experience
